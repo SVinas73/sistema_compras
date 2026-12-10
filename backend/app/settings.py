@@ -14,8 +14,12 @@ class Settings:
         self.database_url = normalizar_url_db(os.getenv("SC_DATABASE_URL") or f"sqlite:///{self.data_dir / 'app.db'}")
         self.cookie_secure = os.getenv("SC_COOKIE_SECURE", "false").lower() == "true"
         self.sesion_horas = int(os.getenv("SC_SESION_HORAS", "168"))
-        self.anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        self.modelo_asistente = os.getenv("SC_MODELO_ASISTENTE", "claude-opus-5-5")
+        # Asistente: Groq (API compatible con OpenAI, plan gratis)
+        self.groq_api_key = os.getenv("GROQ_API_KEY", "")
+        self.modelo_asistente = os.getenv("SC_MODELO_ASISTENTE", "openai/gpt-oss-120b")
+        # Si Groq retira el modelo elegido, se prueba con este
+        self.modelo_respaldo = os.getenv("SC_MODELO_RESPALDO", "llama-3.3-70b-versatile")
+        self.groq_api = os.getenv("SC_GROQ_API", "https://api.groq.com/openai/v1")
         self.max_upload_mb = int(os.getenv("SC_MAX_UPLOAD_MB", "80"))
         self.secret_key = os.getenv("SC_SECRET_KEY") or self._secreto_persistido()
         # Primer administrador (se crea al arrancar si todavía no hay usuarios)

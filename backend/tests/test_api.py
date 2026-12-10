@@ -125,12 +125,3 @@ def test_herramientas_asistente_validan_y_responden(cliente):
         r = H.ejecutar(db, corr, "detalle_articulo", {"codigo": "ge5-sp-1"})
         assert r["codigo"] == "GE5-SP-1" and r["calculo_paso_a_paso"][-1]["valor"] == 10
         assert "error" in H.ejecutar(db, corr, "detalle_articulo", {"codigo": "INVENTADO-1"})
-
-
-def test_historial_tras_fallback_descarta_razonamiento_previo():
-    from backend.app.routers.asistente import _contenido_para_historial
-    bloques = [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "parcial"},
-               {"type": "tool_use", "id": "a"}, {"type": "fallback"}, {"type": "thinking", "thinking": ""},
-               {"type": "text", "text": "final"}]
-    out = _contenido_para_historial(bloques)
-    assert [b["type"] for b in out] == ["text", "fallback", "thinking", "text"]

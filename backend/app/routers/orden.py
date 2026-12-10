@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .. import resultados as R
 from ..db import get_db
 from ..deps import auditar, puede_editar, usuario_actual
-from ..models import Ajuste, Usuario
+from ..models import Ajuste, Corrida, Usuario
 
 router = APIRouter(prefix="/orden", tags=["orden"])
 ESTADOS = ("pendiente", "aprobado", "descartado")
@@ -41,9 +41,48 @@ def _spark(cid, cods) -> dict:
     return {c: ult.loc[c].round(1).tolist() for c in cods if c in ult.index}
 
 
+def _cantidad(a: Ajuste) -> int:
+    return a.cantidad if a.cantidad is not None else (a.sugerido or 0)
+
+
+@router.get("/historial")
+def historial(db: Session = Depends(get_db), _=Depends(usuario_actual)):
+    """Todas las órdenes generadas: lo sugerido y lo que se decidió en cada una."""
+    corridas = db.query(Corrida).filter(Corrida.estado == "ok").order_by(Corrida.id.desc()).all()
+    if not corridas:
+        return {"ordenes": []}
+    vigente = corridas[0].id
+    nombres = {u.id: u.nombre for u in db.query(Usuario).all()}
+    por_corrida: dict[int, list[Ajuste]] = {}
+    for a in db.query(Ajuste).filter(Ajuste.corrida_id.in_([c.id for c in corridas])):
+        por_corrida.setdefault(a.corrida_id, []).append(a)
+    out = []
+    for c in corridas:
+        aj = por_corrida.get(c.id, [])
+        apr = [a for a in aj if a.estado == "aprobado" and _cantidad(a) > 0]
+        r = c.resumen or {}
+        out.append({
+            "corrida_id": c.id, "vigente": c.id == vigente, "datos_hasta": c.datos_hasta,
+            "fecha": (c.fin or c.creada).isoformat(), "por": nombres.get(c.iniciada_por_id),
+            "sugerido": {"lineas": r.get("skus_a_comprar", 0), "unidades": r.get("unidades", 0),
+                         "usd": round(r.get("inversion_usd", 0.0), 2)},
+            "aprobado": {"lineas": len(apr), "unidades": sum(_cantidad(a) for a in apr),
+                         "usd": round(sum(_cantidad(a) * (a.fob or 0) for a in apr), 2),
+                         "usd_completo": all(a.fob is not None for a in apr)},
+            "descartadas": sum(1 for a in aj if a.estado == "descartado"),
+            "ultima_decision": max((a.actualizado for a in aj), default=None),
+        })
+        if out[-1]["ultima_decision"]:
+            out[-1]["ultima_decision"] = out[-1]["ultima_decision"].isoformat()
+    return {"ordenes": out}
+
+
 @router.get("")
-def listar(todos: bool = False, db: Session = Depends(get_db), _=Depends(usuario_actual)):
-    c = R.corrida_vigente(db)
+def listar(todos: bool = False, corrida: int | None = None, db: Session = Depends(get_db),
+           _=Depends(usuario_actual)):
+    c = R.corrida_ok(db, corrida)
+    if R.panel(c.id).empty:
+        return _orden_sin_resultados(db, c)
     p = filas_orden(db, c.id, todos)
     orden_urg = {"critico": 0, "alto": 1, "medio": 2, "bajo": 3}
     p = p.assign(_o=p["urg"].map(orden_urg)).sort_values(["_o", "alcance_meses", "inversion_final"],
@@ -62,7 +101,23 @@ def listar(todos: bool = False, db: Session = Depends(get_db), _=Depends(usuario
     for f in filas:
         f["spark"] = spark.get(f["cod"], [])
     meses = [d.strftime("%Y-%m") for d in R.matriz_ventas(c.id).columns[-12:]]
-    return {"corrida_id": c.id, "datos_hasta": c.datos_hasta, "meses_spark": meses, "filas": filas}
+    return {"corrida_id": c.id, "datos_hasta": c.datos_hasta, "meses_spark": meses, "filas": filas,
+            "editable": c.id == R.corrida_vigente(db).id, "completa": True}
+
+
+def _orden_sin_resultados(db, c) -> dict:
+    """Orden vieja cuyos resultados ya no están: se arma con las decisiones guardadas."""
+    filas = []
+    for a in db.query(Ajuste).filter(Ajuste.corrida_id == c.id).order_by(Ajuste.cod):
+        if a.estado == "pendiente" and a.cantidad is None:
+            continue                                   # sin decisión real
+        q = _cantidad(a)
+        filas.append({"cod": a.cod, "nom": a.nom or "", "familia": "", "maquina": None, "clase": None,
+                      "urgencia": "bajo", "motivo": "", "alerta": "", "sugerido": a.sugerido, "cantidad": q,
+                      "caja": None, "fob": a.fob, "inversion": round(q * a.fob, 2) if a.fob is not None else None,
+                      "estado": a.estado, "nota": a.nota, "editado": a.cantidad is not None, "spark": []})
+    return {"corrida_id": c.id, "datos_hasta": c.datos_hasta, "meses_spark": [], "filas": filas,
+            "editable": False, "completa": False}
 
 
 class AjusteIn(BaseModel):
@@ -72,7 +127,7 @@ class AjusteIn(BaseModel):
     restaurar: bool = False
 
 
-def _aplicar(db, cid, cod, d: AjusteIn, u):
+def _aplicar(db, cid, cod, d: AjusteIn, u, fila=None):
     if d.estado and d.estado not in ESTADOS:
         raise HTTPException(422, "Estado inválido")
     a = db.query(Ajuste).filter(Ajuste.corrida_id == cid, Ajuste.cod == cod).first()
@@ -88,18 +143,28 @@ def _aplicar(db, cid, cod, d: AjusteIn, u):
     if d.nota is not None:
         a.nota = d.nota
     a.usuario_id = u.id
+    if fila is not None:                         # copia para el historial
+        a.nom, a.sugerido = str(fila["nom_articulo"]), int(fila["comprar"])
+        fob = fila["Fob"]
+        a.fob = float(fob) if fob == fob and fob is not None else None
     return a
 
 
 @router.patch("/{cod}")
 def ajustar(cod: str, d: AjusteIn, db: Session = Depends(get_db), u: Usuario = Depends(puede_editar)):
     c = R.corrida_vigente(db)
-    if cod not in set(R.panel(c.id)["cod_articulo"]):
+    filas = _por_codigo(c.id)
+    if cod not in filas:
         raise HTTPException(404, "Código inexistente en la corrida vigente")
-    _aplicar(db, c.id, cod, d, u)
+    _aplicar(db, c.id, cod, d, u, filas[cod])
     auditar(db, u, "orden_ajustada", cod=cod, **d.model_dump(exclude_none=True))
     db.commit()
     return {"ok": True}
+
+
+def _por_codigo(cid) -> dict:
+    p = R.panel(cid)
+    return {r["cod_articulo"]: r for r in p[["cod_articulo", "nom_articulo", "comprar", "Fob"]].to_dict("records")}
 
 
 class Lote(BaseModel):
@@ -110,11 +175,11 @@ class Lote(BaseModel):
 @router.post("/lote")
 def lote(d: Lote, db: Session = Depends(get_db), u: Usuario = Depends(puede_editar)):
     c = R.corrida_vigente(db)
-    validos = set(R.panel(c.id)["cod_articulo"])
+    filas = _por_codigo(c.id)
     n = 0
     for cod in d.cods:
-        if cod in validos:
-            _aplicar(db, c.id, cod, AjusteIn(estado=d.estado), u)
+        if cod in filas:
+            _aplicar(db, c.id, cod, AjusteIn(estado=d.estado), u, filas[cod])
             n += 1
     auditar(db, u, "orden_lote", estado=d.estado, n=n)
     db.commit()
@@ -122,11 +187,14 @@ def lote(d: Lote, db: Session = Depends(get_db), u: Usuario = Depends(puede_edit
 
 
 @router.get("/export.xlsx")
-def exportar(incluir_pendientes: bool = True, db: Session = Depends(get_db), u=Depends(usuario_actual)):
+def exportar(incluir_pendientes: bool = True, corrida: int | None = None, db: Session = Depends(get_db),
+             u=Depends(usuario_actual)):
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
 
-    c = R.corrida_vigente(db)
+    c = R.corrida_ok(db, corrida)
+    if R.panel(c.id).empty:
+        raise HTTPException(410, "Los resultados de esta corrida ya no están; solo se conservan sus decisiones.")
     p = filas_orden(db, c.id)
     estados = ["aprobado", "pendiente"] if incluir_pendientes else ["aprobado"]
     p = p[p["estado"].isin(estados) & (p["cantidad"] > 0)].sort_values(["familia", "cod_articulo"])

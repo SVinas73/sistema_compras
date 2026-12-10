@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -40,10 +41,16 @@ const FASES = [
 
 const DESCRIPCION: Record<string, string> = {
   ventas: "Planilla del ERP con columnas AM aaaamm: ventas por mes, stock, en camino y pendientes.",
-  maestro: "Códigos y descripciones de las máquinas (hoja «Grilla»).",
-  historico: "Ventas anteriores de EDINTOR para extender la historia.",
+  maestro: "Qué máquina es cada familia: código y nombre de las herramientas (hoja «Grilla»).",
+  historico: "Ventas de repuestos de años anteriores (EDINTOR) para alargar la historia del pronóstico.",
   taller: "Pedidos de repuestos del taller (señal temprana de demanda).",
   compras_herramientas: "Herramientas compradas por mes. Sólo de contexto.",
+};
+
+/** Qué pasa al subir otro archivo del mismo tipo */
+const AL_SUBIR: Record<string, string> = {
+  ventas: "Se suman: si un mes está en dos, gana el más nuevo. El stock sale siempre del más nuevo.",
+  compras_herramientas: "Se suman todos los archivos activos.",
 };
 
 interface Subida {
@@ -349,6 +356,10 @@ export default function DatosPagina() {
                     {t.obligatorio ? <Pill tono={t.activos ? "neutro" : "aviso"}>Obligatorio</Pill> : <Pill>Opcional</Pill>}
                   </div>
                   <p className="mt-2 text-[12px] leading-snug text-ink-3">{DESCRIPCION[t.tipo]}</p>
+                  <p className="mt-1 text-[11.5px] leading-snug text-ink-3">
+                    <span className="font-medium text-ink-2">{t.multiple ? "Varios a la vez." : "Uno a la vez."}</span>{" "}
+                    {AL_SUBIR[t.tipo] ?? "Al subir uno nuevo, reemplaza al anterior (el viejo queda guardado e inactivo)."}
+                  </p>
                   <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-[12px]">
                     <span className="text-ink-2">{t.activos ? `${t.activos} activo${t.activos > 1 ? "s" : ""}` : "Sin cargar"}</span>
                     {desde && hasta && (
@@ -400,8 +411,11 @@ export default function DatosPagina() {
                         <div className="text-[11.5px] text-ink-3">{x.subido_por ?? "importado"}</div>
                       </td>
                       <td className="px-3 py-2.5 pr-5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1">
                           <Interruptor activo={x.activo} deshabilitado={!puede} onChange={(v) => activar.mutate({ id: x.id, activo: v })} />
+                          <a href={`/api/archivos/${x.id}/descargar`} download className="ml-1 rounded-md p-1.5 text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label={`Descargar ${x.nombre}`} title="Descargar">
+                            <Download className="size-3.5" />
+                          </a>
                           {puede && (
                             <button onClick={() => setBorrar(x)} className="rounded-md p-1.5 text-ink-3 hover:bg-critical-wash hover:text-critical" aria-label={`Eliminar ${x.nombre}`}>
                               <Trash2 className="size-3.5" />
@@ -455,7 +469,15 @@ export default function DatosPagina() {
           </Card>
 
           <Card>
-            <CardHeader titulo="Historial de corridas" sub="La última correcta es la vigente" />
+            <CardHeader
+              titulo="Historial de corridas"
+              sub="La última correcta es la vigente"
+              acciones={
+                <Link href="/historial" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                  Órdenes anteriores <ChevronRight className="size-3.5" />
+                </Link>
+              }
+            />
             <ul className="mt-3 divide-y divide-border border-t border-border">
               {(corridas ?? []).slice(0, 12).map((c, idx) => {
                 const vigente = c.estado === "ok" && corridas?.findIndex((x) => x.estado === "ok") === idx;

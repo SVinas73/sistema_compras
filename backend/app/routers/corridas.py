@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import auditar, puede_editar, usuario_actual
-from ..models import Archivo, Corrida, Usuario, ahora
+from ..almacen import AlmacenError, almacen
+from ..deps import auditar, puede_editar, solo_admin, usuario_actual
+from ..models import Ajuste, Archivo, Corrida, Usuario, Vector, ahora
 from ..settings import RAIZ_REPO, get_settings
 
 router = APIRouter(prefix="/corridas", tags=["corridas"])
@@ -145,3 +146,29 @@ def ver(cid: int, db: Session = Depends(get_db), _=Depends(usuario_actual)):
         raise HTTPException(404, "Corrida no encontrada")
     nombres = {u.id: u.nombre for u in db.query(Usuario).all()}
     return corrida_out(c, nombres, log=True)
+
+
+@router.delete("/{cid}")
+def eliminar(cid: int, db: Session = Depends(get_db), u: Usuario = Depends(solo_admin)):
+    """Borra una corrida (p. ej. una de prueba) con su orden y sus decisiones.
+    Si era la vigente, pasa a serlo la anterior."""
+    _vigilar(db)
+    c = db.get(Corrida, cid)
+    if not c:
+        raise HTTPException(404, "Corrida no encontrada")
+    if c.estado in ("pendiente", "corriendo"):
+        raise HTTPException(409, "No se puede borrar una corrida en curso.")
+    try:
+        almacen().borrar_carpeta(f"runs/{cid}")
+    except AlmacenError as e:
+        raise HTTPException(502, str(e))
+    decisiones = db.query(Ajuste).filter(Ajuste.corrida_id == cid).delete(synchronize_session=False)
+    db.query(Vector).filter(Vector.corrida_id == cid).delete(synchronize_session=False)
+    auditar(db, u, "corrida_borrada", id=cid, datos_hasta=c.datos_hasta, decisiones=decisiones)
+    db.delete(c)
+    db.commit()
+    from .. import resultados as R          # que no quede nada de ella en memoria
+    R._leer.cache_clear()
+    R.matriz_ventas.cache_clear()
+    return {"ok": True, "decisiones_borradas": decisiones}
+

@@ -149,6 +149,22 @@ export interface Orden {
   datos_hasta: string;
   meses_spark: string[];
   filas: FilaOrden[];
+  /** Solo la orden vigente se puede editar; las anteriores son de consulta */
+  editable?: boolean;
+  /** false: los resultados ya no están y se muestran solo las decisiones guardadas */
+  completa?: boolean;
+}
+
+export interface OrdenHistorica {
+  corrida_id: number;
+  vigente: boolean;
+  datos_hasta: string;
+  fecha: string;
+  por: string | null;
+  sugerido: { lineas: number; unidades: number; usd: number };
+  aprobado: { lineas: number; unidades: number; usd: number; usd_completo: boolean };
+  descartadas: number;
+  ultima_decision: string | null;
 }
 
 export interface Articulo {
@@ -176,6 +192,8 @@ export interface Articulo {
   backtest: { corte: string; real: number; pred: number; p90: number }[];
   hermanos: { cod: string; nom: string | null; ventas_3m: number; comprar: number; urgencia: Urgencia }[];
   compras_herramienta: { mes: string; cantidad: number }[];
+  /** Lo aprobado de este código en órdenes anteriores */
+  pedidos_anteriores?: { corrida_id: number; datos_hasta: string; fecha: string; cantidad: number | null; sugerido: number | null }[];
 }
 
 export interface Familia {

@@ -35,7 +35,8 @@ def listar(db: Session = Depends(get_db), _=Depends(usuario_actual)):
     archivos = db.query(Archivo).order_by(Archivo.subido.desc()).all()
     ultima = db.query(Corrida).filter(Corrida.estado == "ok").order_by(Corrida.id.desc()).first()
     usados = {a["id"] for a in (ultima.archivos if ultima else [])}
-    activos = {(a.id) for a in archivos if a.activo}
+    # Solo cuentan los que usa «Procesar» (las compras de herramientas se leen en vivo)
+    activos = {a.id for a in archivos if a.activo and a.tipo != "compras_herramientas"}
     return {
         "archivos": [archivo_out(a, nombres) for a in archivos],
         "tipos": [{"tipo": t, "etiqueta": arch.ETIQUETAS[t], "multiple": t in arch.MULTIPLES,
@@ -143,6 +144,21 @@ def borrar(aid: int, db: Session = Depends(get_db), u: Usuario = Depends(puede_e
     db.delete(a)
     db.commit()
     return {"ok": True}
+
+
+@router.get("/{aid}/descargar")
+def descargar(aid: int, db: Session = Depends(get_db), _=Depends(usuario_actual)):
+    """La planilla tal cual se subió, con su nombre original."""
+    a = db.get(Archivo, aid)
+    if not a:
+        raise HTTPException(404, "Archivo no encontrado")
+    try:
+        ruta = almacen().asegurar(clave_archivo(a))
+    except FileNotFoundError:
+        raise HTTPException(404, "El archivo ya no está guardado. Volvé a subirlo.")
+    except AlmacenError as e:
+        raise HTTPException(502, str(e))
+    return FileResponse(ruta, filename=a.nombre)
 
 
 @router.get("/plantilla/compras_herramientas")

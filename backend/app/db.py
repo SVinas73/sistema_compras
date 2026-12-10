@@ -37,7 +37,8 @@ def get_db():
 
 
 # Columnas agregadas después de la primera versión: se suman a bases ya creadas.
-_COLUMNAS_NUEVAS = {"corridas": {"log": "TEXT", "actualizada": "TIMESTAMP WITH TIME ZONE"}}
+_COLUMNAS_NUEVAS = {"corridas": {"log": "TEXT", "actualizada": "TIMESTAMP WITH TIME ZONE"},
+                    "ajustes": {"nom": "VARCHAR(300)", "sugerido": "INTEGER", "fob": "FLOAT"}}
 
 
 def crear_tablas():
