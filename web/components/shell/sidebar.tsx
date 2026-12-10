@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import {
+  FileBarChart,
   ClipboardList,
   Database,
   KeyRound,
@@ -37,6 +38,7 @@ export const NAV = [
   { href: "/", label: "Tablero", icon: LayoutGrid, atajo: "T" },
   { href: "/orden", label: "Orden de compra", icon: ClipboardList, atajo: "O" },
   { href: "/historial", label: "Órdenes anteriores", icon: History, atajo: "R" },
+  { href: "/reportes", label: "Reportes", icon: FileBarChart, atajo: "E" },
   { href: "/herramientas", label: "Herramientas", icon: Wrench, atajo: "H" },
   { href: "/modelo", label: "Precisión", icon: Target, atajo: "P" },
   { href: "/datos", label: "Datos", icon: Database, atajo: "D" },
@@ -85,7 +87,7 @@ function MenuUsuario({ colapsado }: { colapsado: boolean }) {
         aria-haspopup="menu"
         aria-expanded={abierto}
       >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-accent to-[#6a4ce2] text-[11px] font-semibold text-white">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#3d434a] to-[#202427] text-[11px] font-semibold text-[#f7a42a]">
           {iniciales}
         </span>
         {!colapsado && (
@@ -208,8 +210,8 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
         colapsado ? "w-[60px]" : "w-[232px]",
       )}
     >
-      <div className={cn("flex h-14 items-center", colapsado ? "justify-center" : "justify-between px-4")}>
-        {colapsado ? <MarcaLogo /> : <Logo />}
+      <div className={cn("flex h-16 items-center", colapsado ? "justify-center" : "justify-between pl-3.5 pr-3")}>
+        {colapsado ? <MarcaLogo className="size-9" /> : <Logo />}
         {!colapsado && (
           <button onClick={alternar} className="rounded-md p-1 text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Colapsar menú">
             <PanelLeftClose className="size-4" />
@@ -260,7 +262,7 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
                   transition={{ type: "spring", stiffness: 500, damping: 40 }}
                 />
               )}
-              <I className={cn("relative size-4 shrink-0", activo ? "text-accent" : "text-ink-3 group-hover:text-ink-2")} />
+              <I className={cn("relative size-4 shrink-0", activo ? "text-accent-strong" : "text-ink-3 group-hover:text-ink-2")} />
               {!colapsado && <span className="relative flex-1 truncate">{it.label}</span>}
               {!colapsado && badge != null && (
                 <span className="tnum relative rounded-md bg-surface-3 px-1.5 text-[11px] font-medium text-ink-2">{badge}</span>

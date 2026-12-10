@@ -16,7 +16,7 @@ function Tostadas() {
         classNames: {
           toast: "!rounded-xl !border !border-border !bg-surface !text-ink !shadow-pop !font-sans !text-[13px]",
           description: "!text-ink-2",
-          actionButton: "!bg-accent !text-white !rounded-md",
+          actionButton: "!bg-accent !text-accent-ink !rounded-md",
         },
       }}
     />

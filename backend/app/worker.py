@@ -22,16 +22,18 @@ import pandas as pd
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ))
 
-from src import config as cfg, pipeline, tamano  # noqa: E402
+from src import config as cfg, pedidos as ped, pipeline, tamano  # noqa: E402
 
 from . import archivos as arch  # noqa: E402
 from .almacen import almacen, clave_archivo, clave_corrida  # noqa: E402
 from .db import SessionLocal, crear_tablas  # noqa: E402
+from .fechas import fecha_local  # noqa: E402
 from .indice import construir as construir_indice  # noqa: E402
 from .models import Archivo, Corrida, Vector, ahora  # noqa: E402
 from .settings import get_settings  # noqa: E402
 
-DESTINO = {"ventas": "raw", "maestro": "raw", "historico": "historico", "taller": "taller"}
+DESTINO = {"ventas": "raw", "maestro": "raw", "historico": "historico", "taller": "taller",
+           "pedidos": "pedidos"}
 
 RESULTADOS = ("panel", "historia", "backtest", "backtest_preds", "boletin", "importancia")
 MAX_LOG = 8000
@@ -41,7 +43,8 @@ COLS_PANEL = [
     "motivo", "alerta", "comprar", "cant_master", "inversion_usd", "Fob", "ingresos",
     "ventas_ult_3m", "pred_3m", "pred_modelo_3m", "baseline_3m", "pred_esperada",
     "p80", "p90", "p95", "p80_3m", "p90_3m", "p95_3m", "objetivo", "tope", "stock_seguridad",
-    "posicion", "stock_fisico", "en_camino", "pendiente_entregar", "necesidad", "alcance_meses",
+    "posicion", "stock_fisico", "en_camino", "pedido_semanal", "pedido_ref", "pendiente_entregar",
+    "necesidad", "alcance_meses",
     "prob_demanda", "tendencia", "tendencia_larga", "meses_desde_ultima_venta", "edad_meses",
     "tasa_actividad_12m", "pedidos_taller_3m", "factor_horizonte", "max_horizonte_historico",
     "indice_estacional", "media_movil_3", "media_movil_12",
@@ -66,6 +69,10 @@ def _armar_carpeta(db, corrida: Corrida, work: Path) -> list[dict]:
         usados.append({"id": a.id, "tipo": a.tipo, "nombre": a.nombre})
     if not any(u["tipo"] == "ventas" for u in usados):
         raise RuntimeError("No hay una planilla de ventas activa. Cargá una en «Datos».")
+    # Foto del stock = día en que se subió la planilla de ventas más nueva: los
+    # pedidos semanales posteriores todavía no pueden figurar «en camino» en el ERP.
+    ventas = [a for a in activos if a.tipo == "ventas"]
+    cfg.FECHA_FOTO = fecha_local(max(a.subido for a in ventas))
     # Memoria del boletín de aprendizaje (la primera vez se parte de la del repo)
     hist = almacen().bajar_carpeta("historial")
     semilla = RAIZ / "data" / "processed" / "historial"
@@ -107,6 +114,7 @@ def _resumen(panel: pd.DataFrame, orden: pd.DataFrame, datos_hasta) -> dict:
         "por_urgencia": {k: {"skus": int(v.skus), "usd": float(v.usd)} for k, v in por_urg.iterrows()},
         "por_clase": {k: {"skus": int(v.skus), "usd": float(v.usd)} for k, v in por_clase.iterrows()},
         "alertas_sin_stock": int((panel["alerta"] != "").sum()),
+        "pedidos_semanales": ped.resumen(panel),
         "datos_hasta": pd.Timestamp(datos_hasta).strftime("%Y-%m"),
     }
 

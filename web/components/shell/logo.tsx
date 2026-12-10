@@ -1,12 +1,29 @@
 import { cn } from "@/lib/cn";
 
+/** Engranaje del símbolo INGCO (sin el texto): barra lateral, encabezados, ícono. */
 export function MarcaLogo({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" className={cn("size-7", className)} aria-hidden>
-      <rect width="32" height="32" rx="8" fill="var(--ink)" />
-      <path d="M9 21.5V14l7-4 7 4v7.5" fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinejoin="round" />
-      <path d="M12.5 22v-5h7v5" fill="none" stroke="var(--surface)" strokeWidth="2.2" strokeLinejoin="round" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src="/marca/simbolo-192.webp"
+      alt=""
+      width={40}
+      height={40}
+      draggable={false}
+      className={cn("size-10 shrink-0 select-none object-contain", className)}
+    />
+  );
+}
+
+/** Símbolo completo (engranaje + INGCO + REPUESTOS EXPRESS), con versión para fondo oscuro. */
+export function SimboloCompleto({ className }: { className?: string }) {
+  return (
+    <span className={cn("relative inline-block aspect-[1415/1818]", className)}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/marca/simbolo-completo.webp" alt="INGCO Repuestos Express" draggable={false} className="absolute inset-0 size-full select-none object-contain dark:hidden" />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/marca/simbolo-completo-oscuro.webp" alt="INGCO Repuestos Express" draggable={false} className="absolute inset-0 hidden size-full select-none object-contain dark:block" />
+    </span>
   );
 }
 
@@ -16,8 +33,8 @@ export function Logo({ compacto }: { compacto?: boolean }) {
       <MarcaLogo />
       {!compacto && (
         <div className="leading-none">
-          <div className="text-[13.5px] font-semibold tracking-[-0.01em]">Compras</div>
-          <div className="mt-0.5 text-[11px] text-ink-3">Repuestos</div>
+          <div className="text-[15px] font-bold tracking-[0.04em]">INGCO</div>
+          <div className="mt-1 text-[11px] font-medium text-ink-3">Sistema de compras</div>
         </div>
       )}
     </div>

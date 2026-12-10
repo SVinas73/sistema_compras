@@ -1,5 +1,4 @@
 "use client";
-import dynamic from "next/dynamic";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useAnimationControls } from "motion/react";
@@ -10,9 +9,8 @@ import { useMovimientoReducido } from "@/lib/hooks";
 import { cambiarTema, useTema } from "@/lib/tema";
 import { Boton } from "@/components/ui/button";
 import { Campo, Etiqueta } from "@/components/ui/campo";
-import { Logo } from "@/components/shell/logo";
-
-const Escena = dynamic(() => import("./escena"), { ssr: false });
+import { SimboloCompleto } from "@/components/shell/logo";
+import { Presentacion } from "./presentacion";
 
 function Formulario() {
   const router = useRouter();
@@ -94,52 +92,32 @@ export default function Login() {
   const tema = useTema();
   const quieto = useMovimientoReducido();
   return (
-    <main className="grid min-h-dvh lg:grid-cols-[1.15fr_1fr]">
-      <section className="relative hidden overflow-hidden border-r border-border bg-surface-2 lg:block">
+    <main className="grid min-h-dvh lg:grid-cols-[1.2fr_1fr]">
+      <section className="relative hidden overflow-hidden lg:block" aria-label="Cómo funciona el sistema">
         <div className="absolute inset-0">
-          <Escena oscuro={tema === "oscuro"} quieto={quieto} />
-        </div>
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_35%,var(--surface-2)_88%)]" />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-surface-2 via-surface-2/85 to-transparent" />
-        <div className="absolute inset-x-0 bottom-0 p-10">
-          <p className="max-w-md text-[26px] font-semibold leading-[1.15] tracking-[-0.025em] text-ink">
-            Qué repuestos pedir, cuántos y por qué.
-          </p>
-          <p className="mt-3 max-w-md text-[14px] leading-relaxed text-ink-2">
-            Pronóstico de demanda por código con rangos de confianza, medido contra lo que pasó en realidad antes de cada orden.
-          </p>
-          <dl className="mt-7 grid max-w-lg grid-cols-3 gap-6 border-t border-border pt-5">
-            {[
-              ["Horizonte", "5 meses"],
-              ["Plazo proveedor", "4 meses"],
-              ["Rangos", "P80 · P90 · P95"],
-            ].map(([k, v]) => (
-              <div key={k}>
-                <dt className="text-[11.5px] text-ink-3">{k}</dt>
-                <dd className="mt-0.5 text-[13.5px] font-medium text-ink">{v}</dd>
-              </div>
-            ))}
-          </dl>
+          <Presentacion quieto={quieto} />
         </div>
       </section>
 
       <section className="relative flex flex-col px-6 py-8 sm:px-12">
-        <div className="flex items-center justify-between">
-          <Logo />
+        <div className="flex items-center justify-end">
           <Boton variante="fantasma" tamano="icono" onClick={() => cambiarTema()} aria-label="Cambiar tema">
             {tema === "oscuro" ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </Boton>
         </div>
-        <div className="mx-auto flex w-full max-w-[360px] flex-1 flex-col justify-center py-12">
+        <div className="mx-auto flex w-full max-w-[360px] flex-1 flex-col justify-center py-8">
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}>
+            <div className="mb-9 flex justify-center">
+              <SimboloCompleto className="h-44 sm:h-52" />
+            </div>
             <h1 className="text-[22px] font-semibold tracking-[-0.02em]">Ingresá a tu cuenta</h1>
-            <p className="mb-8 mt-1.5 text-[13.5px] text-ink-2">Usá el correo y la contraseña que te dio el administrador.</p>
+            <p className="mb-7 mt-1.5 text-[13.5px] text-ink-2">Usá el correo y la contraseña que te dio el administrador.</p>
             <Suspense>
               <Formulario />
             </Suspense>
           </motion.div>
         </div>
-        <p className="text-center text-[12px] text-ink-3">Los datos quedan en tu servidor. Cada acción queda registrada.</p>
+        <p className="text-center text-[12px] text-ink-3">INGCO · Sistema de compras · Cada acción queda registrada.</p>
       </section>
     </main>
   );

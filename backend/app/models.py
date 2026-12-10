@@ -12,7 +12,7 @@ def ahora():
 
 
 ROLES = ("admin", "comprador", "lector")
-TIPOS_ARCHIVO = ("ventas", "maestro", "historico", "taller", "compras_herramientas")
+TIPOS_ARCHIVO = ("ventas", "maestro", "historico", "taller", "compras_herramientas", "pedidos")
 
 
 class Usuario(Base):
@@ -91,6 +91,20 @@ class CompraHerramienta(Base):
     nombre: Mapped[str] = mapped_column(String(300), default="")
     mes: Mapped[str] = mapped_column(String(7), index=True)          # YYYY-MM
     cantidad: Mapped[float] = mapped_column(Float)
+
+
+class PedidoLinea(Base):
+    """Una línea de una planilla semanal de pedido (REPINGCO10122026, etc.)."""
+    __tablename__ = "pedidos_lineas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    archivo_id: Mapped[int] = mapped_column(ForeignKey("archivos.id", ondelete="CASCADE"), index=True)
+    fecha: Mapped[str] = mapped_column(String(10), index=True)        # YYYY-MM-DD (del nombre)
+    clase: Mapped[str] = mapped_column(String(3))                     # REP | NUE
+    marca: Mapped[str] = mapped_column(String(20))                    # INGCO | WADFOW
+    cod: Mapped[str] = mapped_column(String(80), index=True)
+    descripcion: Mapped[str] = mapped_column(String(300), default="")
+    cantidad: Mapped[float] = mapped_column(Float)
+    observaciones: Mapped[str] = mapped_column(String(500), default="")
 
 
 class Vector(Base):

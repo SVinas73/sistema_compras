@@ -133,6 +133,9 @@ export interface FilaOrden {
   posicion: number;
   stock: number;
   en_camino: number;
+  /** Unidades ya pedidas en planillas semanales que el ERP todavía no muestra en camino */
+  ya_pedido?: number | null;
+  ya_pedido_ref?: string | null;
   pendiente: number;
   ventas_3m: number;
   tendencia: number | null;
@@ -153,6 +156,8 @@ export interface Orden {
   editable?: boolean;
   /** false: los resultados ya no están y se muestran solo las decisiones guardadas */
   completa?: boolean;
+  /** Códigos que no se piden porque ya están en las planillas semanales */
+  cubiertos?: { cod: string; nom: string; ya_pedido: number; ref: string; stock: number; objetivo: number }[];
 }
 
 export interface OrdenHistorica {
@@ -194,6 +199,29 @@ export interface Articulo {
   compras_herramienta: { mes: string; cantidad: number }[];
   /** Lo aprobado de este código en órdenes anteriores */
   pedidos_anteriores?: { corrida_id: number; datos_hasta: string; fecha: string; cantidad: number | null; sugerido: number | null }[];
+  /** Planillas semanales (REPINGCO…) donde aparece el código */
+  pedidos_semanales?: { fecha: string; planilla: string; clase: "REP" | "NUE"; marca: string; cantidad: number; observaciones: string }[];
+  ya_pedido?: { unidades: number | null; detalle: string };
+}
+
+export interface ReporteColumna {
+  clave: string;
+  titulo: string;
+  tipo: "texto" | "codigo" | "entero" | "decimal" | "usd" | "fecha" | "fechahora";
+}
+
+export interface Reporte {
+  tipo: string;
+  titulo: string;
+  periodo: string;
+  filtros: string[];
+  notas: string[];
+  kpis: { label: string; valor: string }[];
+  grafico: { titulo: string; etiquetas: string[]; valores: number[]; formato: "u" | "usd" } | null;
+  columnas: ReporteColumna[];
+  filas: Record<string, string | number | null>[];
+  total_filas: number;
+  totales: Record<string, number>;
 }
 
 export interface Familia {

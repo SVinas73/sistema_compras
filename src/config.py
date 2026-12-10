@@ -15,16 +15,24 @@ RUTA_TALLER = RAIZ / "data" / "taller"
 # para extender la historia hacia atrás, antes de que arranque la planilla
 # AMyyyymm. Si la carpeta está vacía, el sistema funciona igual.
 RUTA_HISTORICO = RAIZ / "data" / "historico"
+# Planillas semanales de pedidos al proveedor (REPINGCO10122026.xlsx, etc.).
+# Opcionales: se usan para no volver a pedir lo que ya se pidió y el ERP todavía
+# no muestra «en camino». Ver src/pedidos.py.
+RUTA_PEDIDOS = RAIZ / "data" / "pedidos"
+# Fecha de la foto de stock (planilla de ventas). La app web usa el día en que se
+# subió la planilla de ventas más nueva; si queda en None se usa la fecha de hoy.
+FECHA_FOTO = None
 
 
 def usar_directorio(base: Path) -> None:
     """Apunta todo el pipeline a otra carpeta de trabajo (la app web arma
     una por corrida con los archivos activos). Misma estructura que data/."""
-    global RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO
+    global RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO, RUTA_PEDIDOS
     base = Path(base)
     RUTA_RAW, RUTA_PROCESSED = base / "raw", base / "processed"
     RUTA_TALLER, RUTA_HISTORICO = base / "taller", base / "historico"
-    for r in (RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO):
+    RUTA_PEDIDOS = base / "pedidos"
+    for r in (RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO, RUTA_PEDIDOS):
         r.mkdir(parents=True, exist_ok=True)
 
 # ---------- Negocio ----------

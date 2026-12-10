@@ -81,7 +81,7 @@ function Prosa({ texto }: { texto: string }) {
           li: ({ children }) => <li>{enlazar(children)}</li>,
           td: ({ children }) => <td>{enlazar(children)}</td>,
           strong: ({ children }) => <strong>{enlazar(children)}</strong>,
-          a: ({ children }) => <span className="text-accent">{children}</span>,
+          a: ({ children }) => <span className="text-accent-strong">{children}</span>,
         }}
       >
         {texto}
@@ -101,7 +101,7 @@ function ChipHerramienta({ h }: { h: Herramienta }) {
       animate={{ opacity: 1, scale: 1 }}
       className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-surface-2 py-1 pl-2 pr-2.5 text-[12px] text-ink-2"
     >
-      {enCurso ? <Loader2 className="size-3 animate-spin text-accent" /> : <I className="size-3 text-ink-3" />}
+      {enCurso ? <Loader2 className="size-3 animate-spin text-accent-strong" /> : <I className="size-3 text-ink-3" />}
       <span className="font-medium text-ink">{h.estado === "pensando" ? "Preparando consulta" : n.label}</span>
       {consulta != null && <span className="truncate font-mono text-[11px] text-ink-3">«{String(consulta)}»</span>}
       {h.resumen && (
@@ -327,7 +327,7 @@ export default function AsistentePagina() {
                   <motion.div key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
                     {m.rol === "usuario" ? (
                       <div className="flex justify-end">
-                        <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[14px] text-white">{m.texto}</div>
+                        <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-[14px] text-accent-ink">{m.texto}</div>
                       </div>
                     ) : (
                       <div className="space-y-3">
