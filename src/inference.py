@@ -11,11 +11,10 @@ el comprador entienda POR QUÉ el sistema recomienda cada compra.
 import numpy as np
 import pandas as pd
 
-from . import config
-from .train import predecir, predecir_proba
+from . import backtest, config
 
 
-def run(ult: pd.DataFrame, clfs, regs, quantiles):
+def run(ult: pd.DataFrame, modelos):
     """Genera la orden de compra. Devuelve (orden, panel): la orden filtrada
     a lo que hay que comprar, y el panel completo de SKUs con todas las
     predicciones (lo consume el monitor de la fase 6)."""
@@ -32,11 +31,13 @@ def run(ult: pd.DataFrame, clfs, regs, quantiles):
     # --- Predicciones del ensemble ---
     # Se guardan también las NATIVAS a 3 meses (sin estirar al horizonte):
     # son las que el monitor (fase 6) compara después contra la realidad.
-    ult["prob_demanda"] = predecir_proba(clfs, ult[config.FEATURES])
-    ult["pred_3m"] = ult["prob_demanda"] * predecir(regs, ult[config.FEATURES])
+    p = backtest.predecir(modelos, ult[config.FEATURES])
+    ult["prob_demanda"] = p["prob"]
+    ult["pred_modelo_3m"] = p["pred_modelo"]
+    ult["pred_3m"] = p["pred"]          # combinación modelo + promedio reciente
     ult["pred_esperada"] = ult["pred_3m"] * factor
-    for alpha, modelos in quantiles.items():
-        q3 = predecir(modelos, ult[config.FEATURES])
+    for alpha in modelos["qs"]:
+        q3 = p[alpha]
         ult[f"p{int(alpha*100)}_3m"] = q3
         ult[f"p{int(alpha*100)}"] = q3 * factor
     # Baseline ingenuo (últimos 3 meses proyectados): la vara a superar.
@@ -94,8 +95,16 @@ def run(ult: pd.DataFrame, clfs, regs, quantiles):
          "MEDIO: cubre el viaje, sin margen"],
         default="BAJO: con cobertura",
     )
+    # Compras que solo reponen el colchón de seguridad (el stock cubre la
+    # demanda esperada de todo el horizonte, pero no el escenario prudente).
+    ult["motivo"] = np.select(
+        [ult["urgencia"].str.startswith("BAJO") & (ult["necesidad"] > 0)],
+        ["Reponer margen de seguridad"],
+        default=np.where(ult["necesidad"] > 0, "Cubrir demanda del horizonte", ""),
+    )
     ult["inversion_usd"] = (ult["comprar"] * ult["Fob"].fillna(0)).round(0)
     ult["prob_demanda"] = (ult["prob_demanda"] * 100).round(0)
+    ult["tope"] = (ult["max_horizonte_historico"] * config.TOPE_FACTOR).round(1)
     ult["tendencia"] = ult["tendencia"].round(2)
     # Señal de reparación para el comprador: unidades pedidas por taller en los
     # últimos 3 meses (vacío si no hay planilla de taller cargada).
@@ -126,7 +135,7 @@ def run(ult: pd.DataFrame, clfs, regs, quantiles):
         .reset_index(drop=True)
     )
 
-    cols = ["cod_articulo", "nom_articulo", "clase_abc", "urgencia", "alerta",
+    cols = ["cod_articulo", "nom_articulo", "clase_abc", "urgencia", "motivo", "alerta",
             "comprar", "cant_master", "inversion_usd",
             "ventas_ult_3m", "pred_esperada", "objetivo", "stock_seguridad",
             "posicion", "stock_fisico", "en_camino", "pendiente_entregar",

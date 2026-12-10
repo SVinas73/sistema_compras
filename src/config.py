@@ -16,6 +16,17 @@ RUTA_TALLER = RAIZ / "data" / "taller"
 # AMyyyymm. Si la carpeta está vacía, el sistema funciona igual.
 RUTA_HISTORICO = RAIZ / "data" / "historico"
 
+
+def usar_directorio(base: Path) -> None:
+    """Apunta todo el pipeline a otra carpeta de trabajo (la app web arma
+    una por corrida con los archivos activos). Misma estructura que data/."""
+    global RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO
+    base = Path(base)
+    RUTA_RAW, RUTA_PROCESSED = base / "raw", base / "processed"
+    RUTA_TALLER, RUTA_HISTORICO = base / "taller", base / "historico"
+    for r in (RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO):
+        r.mkdir(parents=True, exist_ok=True)
+
 # ---------- Negocio ----------
 # Demora del proveedor: los repuestos importados tardan 90-120 días en llegar.
 # Se usa el PEOR caso (120 días = 4 meses): en repuestos importados el costo de
@@ -47,13 +58,12 @@ EXCLUIR = [
     "PMDSBD02-SP-C.B.1",
 ]
 
-# ---------- Modelo (v2: features depuradas, medidas sobre datos reales) ----------
-# Se quitaron lag_6 y lag_12 (con 17 meses de historia eran casi todo NaN
-# y solo agregaban ruido). Se agregó "tendencia" (aceleración del SKU).
-# Cuando haya 3+ años de historia: re-evaluar agregar lag_12.
-# lag_6 y lag_12 reactivados al incorporar el histórico 2024
-# (con 17 meses eran casi todo NaN; con 29 meses el lag_12 tiene dato
-# en ~55% de las filas y es una de las features más usadas del modelo)
+# ---------- Modelo (v3) ----------
+# Semántica única entrenamiento/uso: la fila (SKU, t) es la foto al cierre
+# del mes t (features con datos hasta t inclusive) y el target son las
+# ventas de t+1..t+3. En v2 el entrenamiento salteaba el mes t y el mes
+# estacional quedaba corrido uno respecto del uso real.
+# Medido con backtest honesto (6 cortes, rolling origin): -7% de error.
 FEATURES = [
     # --- Pasado directo ---
     "lag_1", "lag_2", "lag_3", "lag_6", "lag_12",
@@ -62,12 +72,25 @@ FEATURES = [
     # --- Intermitencia / ciclo de vida (¿se apaga o despierta el SKU?) ---
     "meses_desde_ultima_venta", "tasa_actividad_6m", "tasa_actividad_12m",
     "ratio_actividad", "tendencia", "tendencia_larga",
-    # --- Estacionalidad ---
-    "mes", "mes_sin", "mes_cos", "indice_estacional",
-    # --- Calendario del período a predecir (días hábiles Uruguay).
-    #     feriados_objetivo se calcula pero no se usa: redundante con hábiles. ---
+    "edad_meses", "intervalo_medio",
+    # --- Familia (modelo de máquina): información de los repuestos hermanos ---
+    "familia_mm3", "familia_tendencia", "cuota_familia",
+    # --- Estacionalidad de los meses a predecir ---
+    "mes_objetivo", "mes_sin", "mes_cos", "indice_estacional",
+    # --- Calendario del período a predecir (días hábiles Uruguay) ---
     "habiles_objetivo",
+    # --- Precio (proxy del tipo de pieza) ---
+    "log_fob",
 ]
+# Los modelos puntuales ponderan más lo reciente (semivida en meses).
+SEMIVIDA_MESES = 12
+# Pronóstico puntual = combinación del modelo con el promedio reciente
+# (últimos 3 meses). Medido: el modelo solo sub-estima ~20% en totales
+# (cambio de nivel de la demanda); la combinación 50/50 queda casi sin sesgo
+# y baja el error ~5% vs el promedio y ~7% vs el modelo solo.
+PESO_BASELINE = 0.5
+# Cortes del backtest que se informan en cada corrida.
+BACKTEST_CORTES = 6
 # taller_mm3 (demanda de taller 3m) NO entra al modelo por ahora, a propósito:
 # con ~5 meses de registro, ninguna fila del train de la validación temporal
 # la tiene con datos => su aporte es imposible de medir, y sí agrega varianza

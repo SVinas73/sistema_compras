@@ -1,0 +1,138 @@
+import hashlib
+import shutil
+import tempfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from .. import archivos as arch
+from ..db import get_db
+from ..deps import auditar, puede_editar, usuario_actual
+from ..models import TIPOS_ARCHIVO, Archivo, CompraHerramienta, Corrida, Usuario
+from ..settings import get_settings
+
+router = APIRouter(prefix="/archivos", tags=["archivos"])
+EXT = {".xls", ".xlsx", ".csv"}
+
+
+def archivo_out(a: Archivo, nombres: dict) -> dict:
+    return {"id": a.id, "tipo": a.tipo, "etiqueta": arch.ETIQUETAS.get(a.tipo, a.tipo),
+            "nombre": a.nombre, "bytes": a.bytes, "activo": a.activo, "resumen": a.resumen or {},
+            "subido": a.subido.isoformat(), "subido_por": nombres.get(a.subido_por_id)}
+
+
+def _nombres(db):
+    return {u.id: u.nombre for u in db.query(Usuario).all()}
+
+
+@router.get("")
+def listar(db: Session = Depends(get_db), _=Depends(usuario_actual)):
+    nombres = _nombres(db)
+    archivos = db.query(Archivo).order_by(Archivo.subido.desc()).all()
+    ultima = db.query(Corrida).filter(Corrida.estado == "ok").order_by(Corrida.id.desc()).first()
+    usados = {a["id"] for a in (ultima.archivos if ultima else [])}
+    activos = {(a.id) for a in archivos if a.activo}
+    return {
+        "archivos": [archivo_out(a, nombres) for a in archivos],
+        "tipos": [{"tipo": t, "etiqueta": arch.ETIQUETAS[t], "multiple": t in arch.MULTIPLES,
+                   "obligatorio": t == "ventas",
+                   "activos": sum(1 for a in archivos if a.tipo == t and a.activo)} for t in TIPOS_ARCHIVO],
+        # Hay cambios en los datos que la última corrida no incluye
+        "cambios_sin_procesar": activos != (usados & activos) or bool(usados - activos),
+    }
+
+
+@router.post("")
+async def subir(file: UploadFile = File(...), tipo: str | None = Form(default=None),
+                db: Session = Depends(get_db), u: Usuario = Depends(puede_editar)):
+    s = get_settings()
+    nombre = Path(file.filename or "archivo").name
+    ext = Path(nombre).suffix.lower()
+    if ext not in EXT:
+        raise HTTPException(415, "Formato no soportado. Subí .xls, .xlsx o .csv")
+    if tipo and tipo not in TIPOS_ARCHIVO:
+        raise HTTPException(422, "Tipo inválido")
+    h = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(delete=False, suffix=ext, dir=s.uploads) as tmp:
+        total = 0
+        while chunk := await file.read(1 << 20):
+            total += len(chunk)
+            if total > s.max_upload_mb * 1024 * 1024:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise HTTPException(413, f"El archivo supera {s.max_upload_mb} MB")
+            h.update(chunk)
+            tmp.write(chunk)
+    tmp_path = Path(tmp.name)
+    try:
+        detectado, resumen = arch.analizar(tmp_path, tipo)
+    except arch.ArchivoInvalido as e:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(422, str(e))
+    except Exception as e:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(422, f"No se pudo leer el archivo: {e.__class__.__name__}")
+
+    digest = h.hexdigest()
+    repetido = db.query(Archivo).filter(Archivo.sha256 == digest, Archivo.activo.is_(True)).first()
+    if repetido:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(409, f"Este archivo ya está cargado y activo («{repetido.nombre}»).")
+
+    a = Archivo(tipo=detectado, nombre=nombre, ruta="", bytes=total, sha256=digest,
+                subido_por_id=u.id, resumen=resumen, activo=True)
+    db.add(a)
+    db.flush()
+    destino = s.uploads / f"{a.id:05d}{ext}"
+    shutil.move(tmp_path, destino)
+    a.ruta = str(destino)
+    if detectado not in arch.MULTIPLES:   # reemplaza al anterior del mismo tipo
+        for viejo in db.query(Archivo).filter(Archivo.tipo == detectado, Archivo.id != a.id,
+                                              Archivo.activo.is_(True)):
+            viejo.activo = False
+    if detectado == "compras_herramientas":
+        filas = arch.leer_compras(destino)
+        db.add_all([CompraHerramienta(archivo_id=a.id, **r) for r in filas.to_dict(orient="records")])
+    auditar(db, u, "archivo_subido", id=a.id, tipo=detectado, nombre=nombre)
+    db.commit()
+    return archivo_out(a, _nombres(db))
+
+
+class Cambio(BaseModel):
+    activo: bool
+
+
+@router.patch("/{aid}")
+def cambiar(aid: int, d: Cambio, db: Session = Depends(get_db), u: Usuario = Depends(puede_editar)):
+    a = db.get(Archivo, aid)
+    if not a:
+        raise HTTPException(404, "Archivo no encontrado")
+    if d.activo and a.tipo not in arch.MULTIPLES:
+        for otro in db.query(Archivo).filter(Archivo.tipo == a.tipo, Archivo.id != a.id):
+            otro.activo = False
+    a.activo = d.activo
+    auditar(db, u, "archivo_activado" if d.activo else "archivo_desactivado", id=aid)
+    db.commit()
+    return archivo_out(a, _nombres(db))
+
+
+@router.delete("/{aid}")
+def borrar(aid: int, db: Session = Depends(get_db), u: Usuario = Depends(puede_editar)):
+    a = db.get(Archivo, aid)
+    if not a:
+        raise HTTPException(404, "Archivo no encontrado")
+    db.query(CompraHerramienta).filter(CompraHerramienta.archivo_id == aid).delete()
+    Path(a.ruta).unlink(missing_ok=True)
+    auditar(db, u, "archivo_borrado", id=aid, nombre=a.nombre)
+    db.delete(a)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/plantilla/compras_herramientas")
+def plantilla(_=Depends(usuario_actual)):
+    destino = get_settings().data_dir / "plantilla_compras_herramientas.xlsx"
+    arch.plantilla_compras(destino)
+    return FileResponse(destino, filename="plantilla_compras_herramientas.xlsx")
