@@ -10,7 +10,7 @@ from .. import resultados as R
 from ..db import get_db
 from ..deps import usuario_actual
 from ..indice import indice_de
-from ..models import Ajuste, CompraHerramienta
+from ..models import Ajuste, CompraHerramienta, Corrida
 from ..settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
@@ -144,6 +144,13 @@ def detalle(cod: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
     compras = db.query(CompraHerramienta.mes, func.sum(CompraHerramienta.cantidad)) \
         .filter(CompraHerramienta.familia == x["familia"]).group_by(CompraHerramienta.mes) \
         .order_by(CompraHerramienta.mes).all()
+    # Lo que se aprobó de este código en órdenes anteriores
+    previas = db.query(Ajuste, Corrida).join(Corrida, Corrida.id == Ajuste.corrida_id) \
+        .filter(Ajuste.cod == cod, Ajuste.corrida_id != c.id, Ajuste.estado == "aprobado", Corrida.estado == "ok") \
+        .order_by(Corrida.id.desc()).limit(12).all()
+    pedidos = [{"corrida_id": cr.id, "datos_hasta": cr.datos_hasta, "fecha": aj_.actualizado.isoformat(),
+                "cantidad": aj_.cantidad if aj_.cantidad is not None else aj_.sugerido, "sugerido": aj_.sugerido}
+               for aj_, cr in previas]
     return {
         "cod": cod, "nom": x["nom_articulo"], "familia": x["familia"], "maquina": R.limpiar(x.get("maquina")),
         "tamano": R.limpiar(x.get("tamano")), "clase": x["clase_abc"], "urgencia": R.codigo_urgencia(x["urgencia"]),
@@ -162,6 +169,7 @@ def detalle(cod: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
         "explicacion": _explicacion(x, serie.iloc[-12:].tolist() if len(serie) else []),
         "backtest": track, "hermanos": hermanos,
         "compras_herramienta": [{"mes": mm, "cantidad": float(q)} for mm, q in compras],
+        "pedidos_anteriores": pedidos,
     }
 
 

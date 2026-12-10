@@ -42,6 +42,16 @@ def corrida_vigente(db: Session) -> Corrida:
     return c
 
 
+def corrida_ok(db: Session, cid: int | None) -> Corrida:
+    """La corrida pedida (terminada bien) o, sin número, la vigente."""
+    if cid is None:
+        return corrida_vigente(db)
+    c = db.get(Corrida, cid)
+    if not c or c.estado != "ok":
+        raise HTTPException(404, "Esa corrida no existe o no terminó bien.")
+    return c
+
+
 @lru_cache(maxsize=6)
 def _leer(corrida_id: int, nombre: str) -> pd.DataFrame:
     try:

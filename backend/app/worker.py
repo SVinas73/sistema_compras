@@ -124,17 +124,23 @@ def _metricas(r) -> dict:
             "cortes": bt.to_dict(orient="records")}
 
 
+# Lo pesado de una corrida que ya no es reciente. La orden (panel) y las ventas
+# (historia) se conservan siempre: ocupan menos de 1 MB y permiten verla después.
+PESADOS = ("indice.joblib", "backtest_preds.parquet", "backtest.parquet", "importancia.parquet")
+
+
 def _retener(db, actual: int) -> None:
-    """Deja solo las últimas N corridas correctas con resultados (el plan gratis
-    de Supabase tiene poco espacio). Las decisiones y el historial quedan en la base."""
+    """Las últimas N corridas quedan completas; de las anteriores se borra lo
+    pesado (el plan gratis de Supabase tiene poco espacio). Sus órdenes y
+    decisiones se siguen pudiendo ver en el historial."""
     n = get_settings().corridas_a_guardar
     ok = [c.id for c in db.query(Corrida.id).filter(Corrida.estado == "ok").order_by(Corrida.id.desc())]
     viejas = [cid for cid in ok[n:] if cid != actual]
     for cid in viejas:
         try:
-            almacen().borrar_carpeta(f"runs/{cid}")
+            almacen().borrar(*[clave_corrida(cid, f) for f in PESADOS])
         except Exception as e:   # nunca rompe una corrida que salió bien
-            print(f"  (no se pudo borrar la corrida {cid}: {e})", flush=True)
+            print(f"  (no se pudo aligerar la corrida {cid}: {e})", flush=True)
     if viejas:
         db.query(Vector).filter(Vector.corrida_id.in_(viejas)).delete(synchronize_session=False)
         db.commit()

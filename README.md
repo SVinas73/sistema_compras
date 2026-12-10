@@ -11,6 +11,7 @@ exporta la orden a Excel.
 - **Detalle de cada repuesto**: muestra por qué se sugiere esa cantidad, las ventas
   con el pronóstico y el stock proyectado con y sin la compra.
 - **Precisión**: cuánto acertó el modelo en el pasado (backtest honesto).
+- **Órdenes anteriores**: cada orden generada, con lo que se aprobó, y su Excel.
 - **Herramientas**: las compras de herramientas por máquina, que se usan solo como contexto.
 - **Datos**: subir planillas, activar o desactivar archivos, procesar y ver el historial de corridas.
 - **Asistente** (opcional): preguntas en lenguaje natural. Responde solo con tus datos.
@@ -63,7 +64,7 @@ renovalo cuando venza: si vence, la app avisa al tocar Procesar.
 **4. Render.** New → Blueprint → elegí este repositorio. Toma `render.yaml` y te pide
 los secretos: los tres de Supabase, `SC_GITHUB_TOKEN`, el email y la clave del primer
 administrador (`SC_ADMIN_EMAIL`, `SC_ADMIN_PASSWORD`, mínimo 8 caracteres) y,
-si querés el asistente, `ANTHROPIC_API_KEY`.
+si querés el asistente, `GROQ_API_KEY` (gratis en console.groq.com → API Keys).
 
 **5. Primeros datos.** En GitHub → Actions, ejecutá **«Cargar planillas del repo a la
 app»** (sube las planillas de `data/raw`). Después entrá a la app y tocá **Procesar**
@@ -147,15 +148,33 @@ La app queda en http://localhost:8000. Los datos viven en el volumen `datos`.
 | `SC_COOKIE_SECURE` | Poner `true` cuando la app se sirve por HTTPS | `false` |
 | `SC_SESION_HORAS` | Duración de la sesión | `168` (7 días) |
 | `SC_MAX_UPLOAD_MB` | Tamaño máximo por archivo | `80` |
-| `ANTHROPIC_API_KEY` | Activa el asistente | vacío (asistente apagado) |
-| `SC_MODELO_ASISTENTE` | Modelo del asistente | `claude-opus-5-5` |
+| `GROQ_API_KEY` | Activa el asistente (Groq) | vacío (asistente apagado) |
+| `SC_MODELO_ASISTENTE` | Modelo de Groq del asistente | `openai/gpt-oss-120b` |
+| `SC_MODELO_RESPALDO` | Modelo que se usa si Groq retira el anterior | `llama-3.3-70b-versatile` |
 
 La clave del asistente va solo en el servidor, como variable de entorno. Nunca va en el
 código ni en el repo.
 
+## Cómo se usa mes a mes
+
+**Datos nuevos.** Subí las planillas actualizadas en **Datos** y tocá **Procesar**.
+- *Ventas y stock* y *compras de herramientas*: pueden estar varios archivos activos.
+  Las ventas se suman por mes (si un mes está en dos archivos, gana el más nuevo) y el
+  stock, en camino y pendientes salen siempre del archivo más nuevo. Si subís una
+  planilla que ya trae toda la historia, podés desactivar la vieja o dejarla: da igual.
+- *Maestro de artículos*, *histórico EDINTOR* y *solicitudes de taller*: uno a la vez.
+  El nuevo reemplaza al anterior, que queda guardado e inactivo.
+- Cualquier planilla cargada se puede descargar desde la tabla de archivos.
+
+**Órdenes.** Cada vez que se procesa se genera una orden nueva y pasa a ser la vigente;
+la anterior no se borra ni se modifica. En **Órdenes anteriores** se ve cada orden con lo
+aprobado, lo descartado y lo que quedó sin decidir, y se baja su Excel. En la ficha de
+cada repuesto aparece lo pedido en órdenes anteriores. Un administrador puede eliminar
+una orden (por ejemplo, una de prueba); si era la vigente, vuelve a serlo la anterior.
+
 ## El asistente y la "base vectorial"
 
-El asistente no inventa porque no contesta de memoria. Para cada pregunta consulta tus
+El asistente usa Groq (plan gratis; los límites de consultas los fija Groq y se ven en su consola). No inventa porque no contesta de memoria. Para cada pregunta consulta tus
 datos con herramientas de solo lectura: buscar repuestos, ver el detalle de un código,
 resumir la orden o rankear repuestos. Después responde citando los códigos.
 

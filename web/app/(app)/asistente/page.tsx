@@ -292,7 +292,7 @@ export default function AsistentePagina() {
               titulo="El asistente no está configurado"
               texto={
                 <>
-                  Falta la clave de la API de Anthropic en el servidor. El administrador tiene que definir la variable <code className="rounded bg-surface-3 px-1 font-mono text-[12px]">ANTHROPIC_API_KEY</code> y reiniciar el backend. El resto del sistema funciona sin ella.
+                  Falta la clave de Groq en el servidor. El administrador tiene que crearla gratis en console.groq.com y cargarla como <code className="rounded bg-surface-3 px-1 font-mono text-[12px]">GROQ_API_KEY</code> en las variables de Render. El resto del sistema funciona sin ella.
                 </>
               }
             />

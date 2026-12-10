@@ -22,6 +22,7 @@ import {
   ChevronsUpDown,
   TriangleAlert,
   Clock,
+  History,
 } from "lucide-react";
 import { api, type Archivos, type CorridaResumen, type Tablero } from "@/lib/api";
 import { useYo } from "@/lib/hooks";
@@ -35,6 +36,7 @@ import { CambiarPassword } from "./cambiar-password";
 export const NAV = [
   { href: "/", label: "Tablero", icon: LayoutGrid, atajo: "T" },
   { href: "/orden", label: "Orden de compra", icon: ClipboardList, atajo: "O" },
+  { href: "/historial", label: "Órdenes anteriores", icon: History, atajo: "R" },
   { href: "/herramientas", label: "Herramientas", icon: Wrench, atajo: "H" },
   { href: "/modelo", label: "Precisión", icon: Target, atajo: "P" },
   { href: "/datos", label: "Datos", icon: Database, atajo: "D" },

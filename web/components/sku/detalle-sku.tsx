@@ -309,6 +309,24 @@ export function ContenidoSku({ a }: { a: Articulo }) {
         </Seccion>
       </div>
 
+      {!!a.pedidos_anteriores?.length && (
+        <Seccion titulo="Pedidos anteriores de este código" sub="Lo aprobado en órdenes anteriores">
+          <ul className="space-y-1.5">
+            {a.pedidos_anteriores.map((p) => (
+              <li key={p.corrida_id} className="flex items-center justify-between gap-3 border-b border-border pb-1.5 text-[12.5px] last:border-0">
+                <Link href={`/historial?c=${p.corrida_id}`} className="text-ink-2 hover:text-accent hover:underline">
+                  Orden #{p.corrida_id} · <span className="capitalize">{mesLargo(p.datos_hasta)}</span>
+                </Link>
+                <span className="tnum font-medium">
+                  {num(p.cantidad)} u.
+                  {p.sugerido != null && p.cantidad !== p.sugerido && <span className="ml-1.5 font-normal text-ink-3">(sugerido {num(p.sugerido)})</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Seccion>
+      )}
+
       <details className="card group p-5 text-[12.5px]">
         <summary className="cursor-pointer list-none font-medium text-ink-2 hover:text-ink">
           <span className="inline-flex items-center gap-1.5">

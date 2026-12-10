@@ -74,6 +74,10 @@ class Ajuste(Base):
     cantidad: Mapped[int | None] = mapped_column(Integer, nullable=True)
     estado: Mapped[str] = mapped_column(String(20), default="pendiente")
     nota: Mapped[str] = mapped_column(String(500), default="")
+    # Copia de la línea al momento de decidir (para el historial de órdenes)
+    nom: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    sugerido: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fob: Mapped[float | None] = mapped_column(Float, nullable=True)
     usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
     actualizado: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, onupdate=ahora)
 
