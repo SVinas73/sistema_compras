@@ -1,38 +1,31 @@
 """
-main.py — Orquestador del sistema completo.
+main.py — Corre el sistema completo desde la línea de comandos.
 
 Uso mensual:
   1. Exportar la planilla nueva del sistema a data/raw/
   2. Ejecutar:  python main.py
   3. Revisar:   data/processed/orden_de_compra.csv
+
+(La app web en backend/ + web/ hace lo mismo con carga de archivos y login.)
 """
-from src import extract, features, inference, monitor, train
+import pandas as pd
+
+from src import pipeline
 
 
 def main():
     print("=" * 50)
     print("SISTEMA DE OPTIMIZACIÓN DE COMPRAS — REPUESTOS")
     print("=" * 50)
-
-    # Fase 1: leer y unificar los Excel
-    largo = extract.run()
-
-    # Fase 3: features + target (la fase 2 de segmentación vive
-    # dentro de inference como clase ABC; los inmovilizados quedan
-    # fuera automáticamente al filtrar SKUs sin ventas)
-    dataset = features.construir(largo)
-
-    # Fase 4: entrenar (con validación informativa previa)
-    clfs, regs, quantiles = train.run(dataset, con_validacion=True)
-
-    # Fase 5: predicción al día de hoy y orden de compra
-    hoy = features.foto_actual(largo)
-    orden, panel = inference.run(hoy, clfs, regs, quantiles)
-
-    # Fase 6: boletín de aprendizaje — evalúa las predicciones de corridas
-    # pasadas contra lo que realmente pasó y registra las de hoy.
-    monitor.run(largo, panel)
-
+    r = pipeline.ejecutar()
+    meses = (pd.Timestamp.today().to_period("M") - r.datos_hasta.to_period("M")).n
+    if meses > 1:
+        print(f"⚠  ATENCIÓN: el último mes cargado es {r.datos_hasta:%Y-%m} "
+              f"(hace {meses} meses). La orden usa esa foto de stock.")
+    if not r.backtest.empty:
+        b = r.backtest
+        print(f"  Precisión (backtest): error {b['wape'].mean():.1%} vs "
+              f"promedio simple {b['wape_baseline'].mean():.1%}")
     print("=" * 50)
     print("LISTO ✔")
 

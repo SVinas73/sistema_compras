@@ -20,7 +20,12 @@ import pandas as pd
 
 from . import config
 
-RUTA_HISTORIAL = config.RUTA_PROCESSED / "historial"
+
+
+def _ruta():
+    """Carpeta del historial (se resuelve en cada llamada: la app web cambia
+    la carpeta de trabajo con config.usar_directorio)."""
+    return config.RUTA_PROCESSED / "historial"
 
 # Columnas de contexto que viajan al snapshot si están disponibles.
 # (prob_demanda NO: en el panel queda escalada 0-100 para el reporte y
@@ -36,13 +41,13 @@ def _periodo(texto: str) -> pd.Period:
 def registrar(panel: pd.DataFrame, largo: pd.DataFrame) -> None:
     """Guarda la foto de predicciones del corte actual (idempotente: si se
     corre dos veces con la misma planilla, se sobreescribe la misma foto)."""
-    RUTA_HISTORIAL.mkdir(parents=True, exist_ok=True)
+    _ruta().mkdir(parents=True, exist_ok=True)
     corte = pd.Period(largo["fecha"].max(), freq="M")
     cols_p = sorted(c for c in panel.columns if re.fullmatch(r"p\d+_3m", c))
     cols = ["cod_articulo", "pred_3m", "baseline_3m"] + cols_p + [
         c for c in _EXTRAS if c in panel.columns
     ]
-    destino = RUTA_HISTORIAL / f"pred_{corte.strftime('%Y%m')}.parquet"
+    destino = _ruta() / f"pred_{corte.strftime('%Y%m')}.parquet"
     panel[cols].to_parquet(destino, index=False)
     print(f"  ✔ Predicciones del corte {corte} registradas ({destino.name})")
 
@@ -50,7 +55,7 @@ def registrar(panel: pd.DataFrame, largo: pd.DataFrame) -> None:
 def evaluar(largo: pd.DataFrame) -> None:
     """Compara cada snapshot con futuro ya conocido contra las ventas reales
     y reescribe historial/boletin.csv completo (idempotente)."""
-    archivos = sorted(RUTA_HISTORIAL.glob("pred_*.parquet"))
+    archivos = sorted(_ruta().glob("pred_*.parquet"))
     corte_actual = pd.Period(largo["fecha"].max(), freq="M")
     ventas = largo.assign(periodo=pd.PeriodIndex(largo["fecha"], freq="M"))
 
@@ -83,10 +88,10 @@ def evaluar(largo: pd.DataFrame) -> None:
     if not filas:
         print("  (aún sin predicciones evaluables: el primer boletín sale "
               "cuando una planilla nueva cubra los 3 meses posteriores a un registro)")
-        return
+        return pd.DataFrame()
 
     boletin = pd.DataFrame(filas)
-    boletin.to_csv(RUTA_HISTORIAL / "boletin.csv", index=False)
+    boletin.to_csv(_ruta() / "boletin.csv", index=False)
     for _, f in boletin.tail(6).iterrows():
         gana = ("✓ le gana al baseline" if f["mae_modelo"] <= f["mae_baseline"]
                 else "✗ pierde con el baseline")
@@ -97,12 +102,14 @@ def evaluar(largo: pd.DataFrame) -> None:
                if str(k).startswith("cobertura_")}
         print("    cobertura real: " + " | ".join(
             f"P{k}: {v * 100:.1f}%" for k, v in sorted(cob.items(), key=lambda x: int(x[0]))))
-    print(f"  ✔ Boletín completo en {RUTA_HISTORIAL / 'boletin.csv'}")
+    print(f"  ✔ Boletín completo en {_ruta() / 'boletin.csv'}")
+    return boletin
 
 
-def run(largo: pd.DataFrame, panel: pd.DataFrame) -> None:
+def run(largo: pd.DataFrame, panel: pd.DataFrame) -> pd.DataFrame:
     """Punto de entrada de la fase: primero evalúa lo viejo, después registra
     lo nuevo."""
     print("[FASE 6] Boletín de aprendizaje...")
-    evaluar(largo)
+    boletin = evaluar(largo)
     registrar(panel, largo)
+    return boletin

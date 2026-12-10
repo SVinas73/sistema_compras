@@ -36,11 +36,11 @@ def leer_planillas() -> pd.DataFrame:
             print(f"  - {archivo.name}: ignorado (no es planilla de ventas AMyyyymm)")
             continue
         tablas.append(df)
+        print(f"  - {archivo.name}: {len(df)} filas")
 
     if not tablas:
         raise FileNotFoundError(
             f"No hay planillas de ventas (formato AMyyyymm) en {config.RUTA_RAW}")
-        print(f"  - {archivo.name}: {len(df)} filas")
 
     # --- Unificación correcta de múltiples archivos con períodos distintos ---
     # Datos de NEGOCIO (stock, pendientes, Fob...): del archivo MÁS NUEVO,

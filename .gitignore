@@ -1,2 +1,8 @@
 __pycache__/
 *.pyc
+data/processed/*.pkl
+data/processed/dataset_entrenamiento.parquet
+storage/
+.env
+node_modules/
+.next/
