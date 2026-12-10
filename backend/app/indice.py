@@ -30,7 +30,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .models import Vector
-from .settings import get_settings
 
 GLOSARIO = {
     "tapa": "cap cover lid", "tanque": "tank", "deposito": "tank", "motor": "motor engine",
@@ -149,6 +148,8 @@ def construir(db: Session, corrida_id: int, panel: pd.DataFrame, destino: Path) 
     from sklearn.preprocessing import normalize
     sparse = normalize(sparse)
     svd = TruncatedSVD(n_components=min(192, sparse.shape[1] - 1), random_state=0).fit(sparse)
+    # Precisión simple: la mitad de memoria y de disco, mismos resultados de búsqueda.
+    svd.components_ = svd.components_.astype(np.float32)
     densos = svd.transform(sparse)
     densos /= np.maximum(np.linalg.norm(densos, axis=1, keepdims=True), 1e-9)
 
@@ -166,7 +167,7 @@ def construir(db: Session, corrida_id: int, panel: pd.DataFrame, destino: Path) 
                             texto=d["texto"], meta=m, emb=densos[i].astype(np.float32).tobytes()))
     db.add_all(filas)
     db.commit()
-    joblib.dump({"palabras": palabras, "chars": chars, "svd": svd}, destino)
+    joblib.dump({"palabras": palabras, "chars": chars, "svd": svd}, destino, compress=3)
     return len(filas)
 
 
@@ -186,7 +187,9 @@ def _cargar(corrida_id: int, ruta: str) -> Indice:
 
 
 def indice_de(corrida_id: int) -> Indice | None:
-    ruta = get_settings().runs / str(corrida_id) / "indice.joblib"
-    if not ruta.exists():
+    from .almacen import almacen, clave_corrida
+    try:
+        ruta = almacen().asegurar(clave_corrida(corrida_id, "indice.joblib"))
+    except FileNotFoundError:
         return None
     return _cargar(corrida_id, str(ruta))

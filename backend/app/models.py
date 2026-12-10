@@ -58,6 +58,10 @@ class Corrida(Base):
     metricas: Mapped[dict] = mapped_column(JSON, default=dict)
     archivos: Mapped[list] = mapped_column(JSON, default=list)
     pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Últimas líneas del registro (también cuando corre en GitHub Actions)
+    log: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Última señal de vida del proceso que la ejecuta
+    actualizada: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Ajuste(Base):

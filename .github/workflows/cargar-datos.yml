@@ -1,0 +1,32 @@
+name: Cargar planillas del repo a la app
+
+# Botón manual (pestaña Actions → «Cargar planillas del repo a la app» → Run workflow).
+# Sube a Supabase las planillas que están en data/ del repositorio, para no tener
+# que subirlas a mano la primera vez. Después, en la app: Datos → Procesar.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SC_DATABASE_URL: ${{ secrets.SC_DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      SC_DATA_DIR: /tmp/sc-datos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Subir las planillas de data/
+        run: python -m backend.cli importar-repo --sin-correr

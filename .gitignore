@@ -10,3 +10,4 @@ web/*.tsbuildinfo
 web/next-env.d.ts
 web/AGENTS.md
 web/CLAUDE.md
+web/out/

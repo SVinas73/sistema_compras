@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from .. import archivos as arch
+from ..almacen import AlmacenError, almacen, clave_archivo
 from ..db import get_db
 from ..deps import auditar, puede_editar, usuario_actual
 from ..models import TIPOS_ARCHIVO, Archivo, CompraHerramienta, Corrida, Usuario
@@ -42,6 +43,8 @@ def listar(db: Session = Depends(get_db), _=Depends(usuario_actual)):
                    "activos": sum(1 for a in archivos if a.tipo == t and a.activo)} for t in TIPOS_ARCHIVO],
         # Hay cambios en los datos que la última corrida no incluye
         "cambios_sin_procesar": activos != (usados & activos) or bool(usados - activos),
+        # Dónde corre «Procesar»: en este servidor o en GitHub Actions
+        "ejecutor": get_settings().ejecutor,
     }
 
 
@@ -85,9 +88,17 @@ async def subir(file: UploadFile = File(...), tipo: str | None = Form(default=No
                 subido_por_id=u.id, resumen=resumen, activo=True)
     db.add(a)
     db.flush()
-    destino = s.uploads / f"{a.id:05d}{ext}"
+    clave = clave_archivo(a)
+    destino = almacen().ruta(clave)
+    destino.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(tmp_path, destino)
-    a.ruta = str(destino)
+    a.ruta = clave
+    try:
+        almacen().subir(clave)
+    except AlmacenError as e:
+        db.rollback()
+        destino.unlink(missing_ok=True)
+        raise HTTPException(502, str(e))
     if detectado not in arch.MULTIPLES:   # reemplaza al anterior del mismo tipo
         for viejo in db.query(Archivo).filter(Archivo.tipo == detectado, Archivo.id != a.id,
                                               Archivo.activo.is_(True)):
@@ -124,7 +135,10 @@ def borrar(aid: int, db: Session = Depends(get_db), u: Usuario = Depends(puede_e
     if not a:
         raise HTTPException(404, "Archivo no encontrado")
     db.query(CompraHerramienta).filter(CompraHerramienta.archivo_id == aid).delete()
-    Path(a.ruta).unlink(missing_ok=True)
+    try:
+        almacen().borrar(clave_archivo(a))
+    except AlmacenError as e:
+        raise HTTPException(502, str(e))
     auditar(db, u, "archivo_borrado", id=aid, nombre=a.nombre)
     db.delete(a)
     db.commit()

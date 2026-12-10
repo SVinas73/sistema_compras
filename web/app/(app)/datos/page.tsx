@@ -184,7 +184,7 @@ function Interruptor({ activo, onChange, deshabilitado }: { activo: boolean; onC
   );
 }
 
-function Corriendo({ c }: { c: CorridaResumen }) {
+function Corriendo({ c, enGithub }: { c: CorridaResumen; enGithub?: boolean }) {
   const [ahora, setAhora] = useState(Date.now());
   const inicioFase = useRef<{ fase: string; t: number }>({ fase: c.fase, t: Date.now() });
   const log = useRef<HTMLPreElement>(null);
@@ -204,8 +204,21 @@ function Corriendo({ c }: { c: CorridaResumen }) {
   // interpolación suave dentro de la fase (la fase real llega del servidor)
   const mostrado = Math.max(c.progreso, desde + (hasta - desde) * (1 - Math.exp(-dt / 28)) * 0.92);
 
+  const esperando = c.estado === "pendiente";
+  const segEsperando = Math.max(0, Math.round((ahora - new Date(c.creada).getTime()) / 1000));
   return (
     <div className="space-y-4">
+      {esperando && enGithub && (
+        <div className="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-[12.5px] text-ink-2">
+          <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-accent" />
+          <div>
+            <div className="font-medium text-ink">GitHub está preparando una máquina para el modelo</div>
+            <div className="tnum mt-0.5 text-ink-3">
+              Suele tardar menos de un minuto · {segEsperando < 60 ? `${segEsperando} s` : `${Math.floor(segEsperando / 60)} min ${segEsperando % 60} s`}
+            </div>
+          </div>
+        </div>
+      )}
       <div>
         <div className="mb-2 flex items-baseline justify-between">
           <span className="text-[13px] font-medium">{c.mensaje ?? "En cola"}</span>
@@ -279,10 +292,18 @@ export default function DatosPagina() {
   const lanzar = useMutation({
     mutationFn: () => api<CorridaResumen>("/corridas", { method: "POST" }),
     onSuccess: () => {
-      toast("Procesando…", { description: "Tarda un par de minutos. Podés seguir usando el sistema." });
+      toast("Procesando…", {
+        description:
+          a?.ejecutor === "github"
+            ? "Corre en GitHub Actions y tarda unos 5 minutos. Podés cerrar la página."
+            : "Tarda un par de minutos. Podés seguir usando el sistema.",
+      });
       qc.invalidateQueries({ queryKey: ["corridas"] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo iniciar"),
+    onError: (e) => {
+      toast.error(e instanceof ApiError ? e.message : "No se pudo iniciar");
+      qc.invalidateQueries({ queryKey: ["corridas"] });
+    },
   });
   const activar = useMutation({
     mutationFn: ({ id, activo }: { id: number; activo: boolean }) => api(`/archivos/${id}`, { method: "PATCH", json: { activo } }),
@@ -404,7 +425,7 @@ export default function DatosPagina() {
               <p className="mt-0.5 text-[12.5px] text-ink-3">Recalcula pronósticos, precisión y la orden con los archivos activos. Las decisiones ya tomadas quedan en la corrida anterior.</p>
               <div className="mt-4">
                 {enCurso ? (
-                  <Corriendo c={detalle && detalle.id === enCurso.id ? detalle : enCurso} />
+                  <Corriendo c={detalle && detalle.id === enCurso.id ? detalle : enCurso} enGithub={a?.ejecutor === "github"} />
                 ) : (
                   <>
                     {a?.cambios_sin_procesar && (
@@ -422,6 +443,11 @@ export default function DatosPagina() {
                     <Boton variante="primario" tamano="lg" className="w-full" icono={<Play className="size-4" />} disabled={!puede || !hayVentas} cargando={lanzar.isPending} onClick={() => lanzar.mutate()}>
                       Procesar ahora
                     </Boton>
+                    {a?.ejecutor === "github" && (
+                      <p className="mt-2.5 text-center text-[12px] text-ink-3">
+                        Corre en GitHub Actions y tarda unos 5 minutos. Podés cerrar la página: el resultado queda guardado.
+                      </p>
+                    )}
                   </>
                 )}
               </div>

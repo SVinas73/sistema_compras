@@ -1,7 +1,6 @@
 import io
 from datetime import datetime
 
-import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse

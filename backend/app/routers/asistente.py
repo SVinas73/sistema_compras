@@ -10,7 +10,6 @@ tal como lo exige la API para reutilizar el razonamiento entre turnos.
 import json
 import uuid
 
-import anthropic
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -57,10 +56,11 @@ class Mensaje(BaseModel):
     conversacion_id: str | None = None
 
 
-def _cliente() -> anthropic.Anthropic:
+def _cliente():
     s = get_settings()
     if not s.anthropic_api_key:
         raise HTTPException(503, "El asistente no está configurado (falta ANTHROPIC_API_KEY en el servidor).")
+    import anthropic   # se carga recién al usar el asistente (ahorra memoria en el servidor)
     return anthropic.Anthropic(api_key=s.anthropic_api_key)
 
 
@@ -138,6 +138,7 @@ def mensaje(d: Mensaje, db: Session = Depends(get_db), u: Usuario = Depends(usua
     historial = list(conv.mensajes) + [{"role": "user", "content": d.texto}]
 
     def generar():
+        import anthropic
         sdb = SessionLocal()
         nonlocal historial
         try:

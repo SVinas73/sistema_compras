@@ -1,8 +1,11 @@
-# Contexto del backend (raíz del repo): no hace falta el frontend ni los datos.
 .git
-web
 data
 storage
 **/__pycache__
 **/*.pyc
 .env
+web/node_modules
+web/.next
+web/out
+web/*.tsbuildinfo
+web/next-env.d.ts

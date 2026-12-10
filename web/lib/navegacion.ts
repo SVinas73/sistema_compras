@@ -23,3 +23,6 @@ export function useSku() {
   }, [router, path, params]);
   return { sku: params.get("sku"), abrir, cerrar };
 }
+
+/** Página de una máquina (familia). Va por parámetro para que la web pueda ser estática. */
+export const rutaFamilia = (familia: string) => `/familias?f=${encodeURIComponent(familia)}`;

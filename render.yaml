@@ -1,0 +1,43 @@
+# Render Blueprint: en Render → New → Blueprint → elegir este repositorio.
+# Crea un servicio web gratis que se vuelve a desplegar solo con cada cambio en main.
+# Los valores marcados `sync: false` los pide Render al crear (son secretos).
+services:
+  - type: web
+    name: sistema-compras
+    runtime: docker
+    plan: free
+    region: virginia            # la más cercana a São Paulo (Supabase)
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/salud
+    envVars:
+      # Supabase
+      - key: SC_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      # GitHub Actions (botón «Procesar»)
+      - key: SC_GITHUB_TOKEN
+        sync: false
+      - key: SC_GITHUB_REPO
+        value: SVinas73/sistema_compras
+      # Primer administrador
+      - key: SC_ADMIN_EMAIL
+        sync: false
+      - key: SC_ADMIN_PASSWORD
+        sync: false
+      # Opcional: asistente
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Fijos
+      - key: SC_SECRET_KEY
+        generateValue: true
+      - key: SC_COOKIE_SECURE
+        value: "true"
+      - key: SC_DATA_DIR
+        value: /tmp/sc-datos
+      - key: SC_MAX_UPLOAD_MB       # el plan gratis de Supabase acepta hasta 50 MB por archivo
+        value: "50"
