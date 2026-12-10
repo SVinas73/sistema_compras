@@ -52,4 +52,4 @@ jobs:
 
       - name: Avisar a la app si algo falló
         if: failure() || cancelled()
-        run: python -m backend.app.worker --fallo "$CORRIDA_ID" "Falló la ejecución en GitHub Actions. Detalle: $SC_DONDE_CORRE"
+        run: python -m backend.app.worker --fallo "$CORRIDA_ID" "Falló la ejecución en GitHub Actions. Ver $SC_DONDE_CORRE"
