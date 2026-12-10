@@ -7,12 +7,20 @@ Reconoce solo, por el CONTENIDO (no por el nombre), qué es cada archivo:
   historico            reporte EDINTOR (hojas VENTAREP / CONSGAR / CONSPRE)
   taller               planilla "Solicitud de repuestos"
   compras_herramientas compras de herramientas (transaccional o AMyyyymm)
+  pedidos              planilla semanal de pedido al proveedor: se reconoce por el
+                       NOMBRE (REPINGCO10122026, NUEINGCO…, REPWAD…, NUEWAD…)
 """
 import re
+import sys
 import unicodedata
 from pathlib import Path
 
 import pandas as pd
+
+from .settings import RAIZ_REPO
+
+sys.path.insert(0, str(RAIZ_REPO))
+from src import pedidos as ped  # noqa: E402
 
 ETIQUETAS = {
     "ventas": "Ventas y stock de repuestos",
@@ -20,9 +28,10 @@ ETIQUETAS = {
     "historico": "Histórico EDINTOR",
     "taller": "Solicitudes de taller",
     "compras_herramientas": "Compras de herramientas",
+    "pedidos": "Pedidos semanales",
 }
 # Tipos de los que puede haber varios activos a la vez (períodos distintos).
-MULTIPLES = {"ventas", "compras_herramientas"}
+MULTIPLES = {"ventas", "compras_herramientas", "pedidos"}
 
 
 class ArchivoInvalido(ValueError):
@@ -85,8 +94,29 @@ def _buscar_col(df, *patrones) -> str | None:
 
 
 # ---------------------------------------------------------------- detección
-def analizar(path: Path, tipo_forzado: str | None = None) -> tuple[str, dict]:
-    """Devuelve (tipo, resumen). Lanza ArchivoInvalido con un mensaje claro."""
+MSJ_NOMBRE_PEDIDO = ("Las planillas de pedidos se reconocen por el nombre: REP o NUE + INGCO o WAD "
+                     "+ la fecha DDMMAAAA (por ejemplo REPINGCO10122026 o NUEWAD10122026). "
+                     "Renombrá el archivo y volvé a subirlo.")
+
+
+def _parece_pedido(path: Path) -> bool:
+    """¿Tiene el formato de planilla de pedido (código + Qty)? Para avisar del nombre."""
+    try:
+        ped.leer(path)
+        return True
+    except Exception:
+        return False
+
+
+def analizar(path: Path, tipo_forzado: str | None = None, nombre: str | None = None) -> tuple[str, dict]:
+    """Devuelve (tipo, resumen). Lanza ArchivoInvalido con un mensaje claro.
+    `nombre` es el nombre original del archivo: las planillas semanales de
+    pedidos se reconocen por él (REPINGCO10122026...)."""
+    info = ped.interpretar_nombre(nombre or path.name)
+    if tipo_forzado == "pedidos" or (info and tipo_forzado is None):
+        if not info:
+            raise ArchivoInvalido(MSJ_NOMBRE_PEDIDO)
+        return "pedidos", _resumen_pedidos(path, info)
     try:
         hojas = _hojas(path)
     except Exception as e:
@@ -106,6 +136,8 @@ def analizar(path: Path, tipo_forzado: str | None = None) -> tuple[str, dict]:
         tabla = _con_encabezado(raw, {"cod articulo", "codigo", "cod", "articulo", "cantidad",
                                       "fecha", "nom articulo", "descripcion", "sku"})
         if tabla is None:
+            if _parece_pedido(path):
+                raise ArchivoInvalido(MSJ_NOMBRE_PEDIDO)
             raise ArchivoInvalido("No encontré una fila de encabezados (código, cantidad, fecha...).")
         am = _cols_am(tabla)
         cod = _buscar_col(tabla, r"^cod articulo$", r"^codigo", r"^cod\b", r"sku", r"articulo")
@@ -120,6 +152,8 @@ def analizar(path: Path, tipo_forzado: str | None = None) -> tuple[str, dict]:
 
     tipo = tipo_forzado or (candidatos[0] if candidatos else None)
     if tipo is None:
+        if _parece_pedido(path):
+            raise ArchivoInvalido(MSJ_NOMBRE_PEDIDO)
         raise ArchivoInvalido("No reconozco este archivo. Esperaba la planilla de ventas del ERP, "
                               "el maestro de artículos, el histórico EDINTOR, la planilla de taller "
                               "o un archivo de compras de herramientas.")
@@ -194,6 +228,21 @@ def _resumen_compras(path: Path) -> dict:
             "unidades": float(filas["cantidad"].sum()),
             "desde": meses[0] if meses else None, "hasta": meses[-1] if meses else None,
             "avisos": [] if len(filas) else ["No se encontraron filas con cantidad > 0."]}
+
+
+def _resumen_pedidos(path: Path, info: dict) -> dict:
+    try:
+        t = ped.leer(path)
+    except ped.PlanillaPedidoInvalida as e:
+        raise ArchivoInvalido(str(e)) from e
+    return {"etiqueta": ETIQUETAS["pedidos"], "filas": int(len(t)), "codigos": int(t["cod_articulo"].nunique()),
+            "unidades": float(t["cantidad"].sum()), "fecha": info["fecha"].strftime("%Y-%m-%d"),
+            "clase": info["clase"], "clase_nombre": info["clase_nombre"], "marca": info["marca"],
+            "clave": info["clave"], "con_observaciones": int((t["observaciones"] != "").sum()), "avisos": []}
+
+
+def leer_pedido(path: Path) -> pd.DataFrame:
+    return ped.leer(path)
 
 
 # ----------------------------------------------------------------- lectores

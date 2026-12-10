@@ -336,7 +336,7 @@ function Detalle({ id, resumen }: { id: number; resumen?: OrdenHistorica }) {
                     {filas.slice(0, 600).map((f) => (
                       <tr key={f.cod} className="border-b border-border last:border-0 hover:bg-surface-2">
                         <td className="px-5 py-2">
-                          <button onClick={() => abrir(f.cod)} className="font-mono text-[12px] font-medium hover:text-accent hover:underline">
+                          <button onClick={() => abrir(f.cod)} className="font-mono text-[12px] font-medium hover:text-accent-strong hover:underline">
                             {f.cod}
                           </button>
                         </td>
@@ -347,7 +347,7 @@ function Detalle({ id, resumen }: { id: number; resumen?: OrdenHistorica }) {
                         <td className="tnum px-3 py-2 text-right text-ink-3">{f.sugerido == null ? "—" : num(f.sugerido)}</td>
                         <td className={cn("tnum px-3 py-2 text-right font-medium", f.estado === "descartado" && "text-ink-3 line-through decoration-ink-3/50")}>
                           {num(f.cantidad)}
-                          {f.editado && <span className="ml-1 text-[10.5px] font-normal text-accent" title="Cantidad cambiada a mano">editado</span>}
+                          {f.editado && <span className="ml-1 text-[10.5px] font-normal text-accent-strong" title="Cantidad cambiada a mano">editado</span>}
                         </td>
                         <td className="tnum px-3 py-2 text-right text-ink-2">{f.fob == null ? "—" : usd(f.fob, true)}</td>
                         <td className="tnum px-3 py-2 text-right">{f.inversion == null ? "—" : usd(f.inversion)}</td>

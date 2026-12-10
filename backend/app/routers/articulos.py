@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -10,7 +11,7 @@ from .. import resultados as R
 from ..db import get_db
 from ..deps import usuario_actual
 from ..indice import indice_de
-from ..models import Ajuste, CompraHerramienta, Corrida
+from ..models import Ajuste, Archivo, CompraHerramienta, Corrida, PedidoLinea
 from ..settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
@@ -61,7 +62,11 @@ def _cascada(x) -> list[dict]:
                       f"{cfg.TOPE_FACTOR})", "valor": _f(x["objetivo"] - sin_tope), "tipo": "resta"})
     pasos += [{"id": "objetivo", "label": "Stock objetivo", "valor": _f(x["objetivo"]), "tipo": "total"},
               {"id": "stock", "label": "Stock físico", "valor": _f(-x["stock_fisico"]), "tipo": "resta"},
-              {"id": "camino", "label": "En camino (ya pedido)", "valor": _f(-x["en_camino"]), "tipo": "resta"},
+              {"id": "camino", "label": "En camino (ya pedido)", "valor": _f(-x["en_camino"]), "tipo": "resta"}]
+    if (x.get("pedido_semanal") or 0) > 0:
+        pasos.append({"id": "semanal", "label": "Ya pedido en planillas semanales",
+                      "valor": _f(-x["pedido_semanal"]), "tipo": "resta"})
+    pasos += [
               {"id": "pendiente", "label": "Pendiente de entregar", "valor": _f(x["pendiente_entregar"]),
                "tipo": "suma"},
               {"id": "necesidad", "label": "Necesidad neta", "valor": _f(x["necesidad"]), "tipo": "total"}]
@@ -96,6 +101,10 @@ def _explicacion(x, hist12) -> list[dict]:
     if x.get("alerta"):
         out.append({"tono": "alerta", "texto": "Sin stock y sin pedidos en camino: los meses sin venta pueden ser "
                                                "venta perdida. Revisalo a mano."})
+    ya = x.get("pedido_semanal")
+    if ya is not None and ya == ya and ya > 0:
+        out.append({"tono": "info", "texto": f"Ya se pidieron {ya:g} u. ({x.get('pedido_ref') or 'planillas semanales'}) "
+                                             "que el ERP todavía no muestra en camino: se descuentan de la compra."})
     lt = cfg.LEAD_TIME_MESES
     a = x.get("alcance_meses")
     if a is not None and np.isfinite(a):
@@ -151,6 +160,9 @@ def detalle(cod: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
     pedidos = [{"corrida_id": cr.id, "datos_hasta": cr.datos_hasta, "fecha": aj_.actualizado.isoformat(),
                 "cantidad": aj_.cantidad if aj_.cantidad is not None else aj_.sugerido, "sugerido": aj_.sugerido}
                for aj_, cr in previas]
+    semanales = db.query(PedidoLinea, Archivo).join(Archivo, Archivo.id == PedidoLinea.archivo_id) \
+        .filter(PedidoLinea.cod == cod.upper(), Archivo.activo.is_(True)) \
+        .order_by(PedidoLinea.fecha.desc()).limit(24).all()
     return {
         "cod": cod, "nom": x["nom_articulo"], "familia": x["familia"], "maquina": R.limpiar(x.get("maquina")),
         "tamano": R.limpiar(x.get("tamano")), "clase": x["clase_abc"], "urgencia": R.codigo_urgencia(x["urgencia"]),
@@ -160,7 +172,7 @@ def detalle(cod: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
         "numeros": {k: _f(x.get(k), 2) for k in (
             "comprar", "cant_master", "Fob", "inversion_usd", "ventas_ult_3m", "pred_3m", "pred_esperada",
             "p80", "p90", "p95", "objetivo", "tope", "stock_seguridad", "posicion", "stock_fisico", "en_camino",
-            "pendiente_entregar", "necesidad", "alcance_meses", "prob_demanda", "tendencia", "tendencia_larga",
+            "pendiente_entregar", "pedido_semanal", "necesidad", "alcance_meses", "prob_demanda", "tendencia", "tendencia_larga",
             "meses_desde_ultima_venta", "edad_meses", "pedidos_taller_3m", "factor_horizonte",
             "max_horizonte_historico", "baseline_3m", "pred_modelo_3m")},
         "ajuste": {"cantidad": cant, "estado": aj.estado if aj else "pendiente", "nota": aj.nota if aj else "",
@@ -170,6 +182,11 @@ def detalle(cod: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
         "backtest": track, "hermanos": hermanos,
         "compras_herramienta": [{"mes": mm, "cantidad": float(q)} for mm, q in compras],
         "pedidos_anteriores": pedidos,
+        # Planillas semanales (REPINGCO…) donde aparece este código
+        "pedidos_semanales": [{"fecha": pl.fecha, "planilla": Path(ar.nombre).stem, "clase": pl.clase,
+                               "marca": pl.marca, "cantidad": pl.cantidad, "observaciones": pl.observaciones}
+                              for pl, ar in semanales],
+        "ya_pedido": {"unidades": _f(x.get("pedido_semanal") or 0), "detalle": R.limpiar(x.get("pedido_ref")) or ""},
     }
 
 

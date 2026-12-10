@@ -12,7 +12,7 @@ from .. import archivos as arch
 from ..almacen import AlmacenError, almacen, clave_archivo
 from ..db import get_db
 from ..deps import auditar, puede_editar, usuario_actual
-from ..models import TIPOS_ARCHIVO, Archivo, CompraHerramienta, Corrida, Usuario
+from ..models import TIPOS_ARCHIVO, Archivo, CompraHerramienta, Corrida, PedidoLinea, Usuario
 from ..settings import get_settings
 
 router = APIRouter(prefix="/archivos", tags=["archivos"])
@@ -71,7 +71,7 @@ async def subir(file: UploadFile = File(...), tipo: str | None = Form(default=No
             tmp.write(chunk)
     tmp_path = Path(tmp.name)
     try:
-        detectado, resumen = arch.analizar(tmp_path, tipo)
+        detectado, resumen = arch.analizar(tmp_path, tipo, nombre=nombre)
     except arch.ArchivoInvalido as e:
         tmp_path.unlink(missing_ok=True)
         raise HTTPException(422, str(e))
@@ -104,6 +104,17 @@ async def subir(file: UploadFile = File(...), tipo: str | None = Form(default=No
         for viejo in db.query(Archivo).filter(Archivo.tipo == detectado, Archivo.id != a.id,
                                               Archivo.activo.is_(True)):
             viejo.activo = False
+    if detectado == "pedidos":            # la misma planilla (tipo, marca y fecha) subida de nuevo la reemplaza
+        for viejo in db.query(Archivo).filter(Archivo.tipo == "pedidos", Archivo.id != a.id,
+                                              Archivo.activo.is_(True)):
+            if (viejo.resumen or {}).get("clave") == resumen.get("clave"):
+                viejo.activo = False
+        filas = arch.leer_pedido(destino)
+        db.add_all([PedidoLinea(archivo_id=a.id, fecha=resumen["fecha"], clase=resumen["clase"],
+                                marca=resumen["marca"], cod=r["cod_articulo"][:80],
+                                descripcion=str(r["descripcion"])[:300], cantidad=float(r["cantidad"]),
+                                observaciones=str(r["observaciones"])[:500])
+                    for r in filas.to_dict(orient="records")])
     if detectado == "compras_herramientas":
         filas = arch.leer_compras(destino)
         db.add_all([CompraHerramienta(archivo_id=a.id, **r) for r in filas.to_dict(orient="records")])
@@ -124,6 +135,10 @@ def cambiar(aid: int, d: Cambio, db: Session = Depends(get_db), u: Usuario = Dep
     if d.activo and a.tipo not in arch.MULTIPLES:
         for otro in db.query(Archivo).filter(Archivo.tipo == a.tipo, Archivo.id != a.id):
             otro.activo = False
+    if d.activo and a.tipo == "pedidos":
+        for otro in db.query(Archivo).filter(Archivo.tipo == "pedidos", Archivo.id != a.id):
+            if (otro.resumen or {}).get("clave") == (a.resumen or {}).get("clave"):
+                otro.activo = False
     a.activo = d.activo
     auditar(db, u, "archivo_activado" if d.activo else "archivo_desactivado", id=aid)
     db.commit()
@@ -136,6 +151,7 @@ def borrar(aid: int, db: Session = Depends(get_db), u: Usuario = Depends(puede_e
     if not a:
         raise HTTPException(404, "Archivo no encontrado")
     db.query(CompraHerramienta).filter(CompraHerramienta.archivo_id == aid).delete()
+    db.query(PedidoLinea).filter(PedidoLinea.archivo_id == aid).delete()
     try:
         almacen().borrar(clave_archivo(a))
     except AlmacenError as e:

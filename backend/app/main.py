@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .db import crear_tablas
-from .routers import archivos, articulos, auth, corridas, modelo, orden, tablero, usuarios
+from .routers import archivos, articulos, auth, corridas, modelo, orden, reportes, tablero, usuarios
 from .settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
@@ -60,6 +60,8 @@ async def _cabeceras(request: Request, call_next):
             resp.headers.setdefault("Cache-Control", "no-store")
     elif ruta.startswith("/_next/static/"):
         resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"   # nombres con hash
+    elif ruta.startswith("/marca/"):
+        resp.headers["Cache-Control"] = "public, max-age=86400"                 # símbolo y video
     else:
         resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -73,7 +75,7 @@ async def _error(request: Request, exc: Exception):
 
 
 for r in (auth.router, usuarios.router, archivos.router, corridas.router, tablero.router, orden.router,
-          articulos.router, modelo.router):
+          articulos.router, modelo.router, reportes.router):
     app.include_router(r, prefix="/api")
 
 try:

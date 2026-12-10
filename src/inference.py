@@ -11,7 +11,7 @@ el comprador entienda POR QUÉ el sistema recomienda cada compra.
 import numpy as np
 import pandas as pd
 
-from . import backtest, config
+from . import backtest, config, pedidos
 
 
 def run(ult: pd.DataFrame, modelos):
@@ -68,11 +68,15 @@ def run(ult: pd.DataFrame, modelos):
     ult["objetivo"] = np.minimum(ult["objetivo"], tope.clip(lower=1))
     ult["stock_seguridad"] = (ult["objetivo"] - ult["pred_esperada"]).clip(0).round(1)
 
+    # --- Pedidos semanales ya hechos que el ERP todavía no muestra en camino ---
+    ult = pedidos.aplicar(ult, pedidos.cargar(), fecha_foto=config.FECHA_FOTO)
+
     # --- Posición de inventario ---
     ult["posicion"] = (
         ult["stock"].fillna(0)
         + ult["stock_nodisp"].fillna(0)
         + ult["compras_encurso"].fillna(0)
+        + ult["pedido_semanal"]
         - ult["pedidos_pendientes"].fillna(0)
     )
 
@@ -111,9 +115,11 @@ def run(ult: pd.DataFrame, modelos):
     ult["pedidos_taller_3m"] = ult.get("taller_mm3", pd.Series(np.nan, index=ult.index)).round(0)
 
     # Desglose de la posición, para que se pueda VERIFICAR qué consideró el
-    # modelo: posicion = stock_fisico + en_camino - pendiente_entregar.
+    # modelo: posicion = stock_fisico + en_camino + pedido_semanal - pendiente_entregar.
     # 'en_camino' = compras_encurso (lo ya pedido al proveedor, que está por
     # llegar): el modelo lo descuenta para no volver a comprar lo que ya viene.
+    # 'pedido_semanal' = lo pedido en las planillas semanales que el ERP no
+    # muestra todavía (ver src/pedidos.py).
     ult["stock_fisico"] = ult["stock"].fillna(0) + ult["stock_nodisp"].fillna(0)
     ult["en_camino"] = ult["compras_encurso"].fillna(0)
     ult["pendiente_entregar"] = ult["pedidos_pendientes"].fillna(0)
@@ -138,9 +144,9 @@ def run(ult: pd.DataFrame, modelos):
     cols = ["cod_articulo", "nom_articulo", "clase_abc", "urgencia", "motivo", "alerta",
             "comprar", "cant_master", "inversion_usd",
             "ventas_ult_3m", "pred_esperada", "objetivo", "stock_seguridad",
-            "posicion", "stock_fisico", "en_camino", "pendiente_entregar",
+            "posicion", "stock_fisico", "en_camino", "pedido_semanal", "pendiente_entregar",
             "alcance_meses", "prob_demanda", "tendencia", "pedidos_taller_3m",
-            "meses_desde_ultima_venta", "Fob"]
+            "meses_desde_ultima_venta", "Fob", "pedido_ref"]
     salida = config.RUTA_PROCESSED / "orden_de_compra.csv"
     orden[cols].round(1).to_csv(salida, index=False)
 

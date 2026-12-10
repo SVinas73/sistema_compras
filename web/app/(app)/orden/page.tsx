@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Check, Download, Keyboard, RotateCcw, Search, TriangleAlert, X, Circle, ListFilter } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Download, Keyboard, RotateCcw, Search, TriangleAlert, X, Circle, ListFilter, PackageCheck } from "lucide-react";
 import { api, type Estado, type FilaOrden, type Orden, type Urgencia } from "@/lib/api";
 import { useDebounce, usePuedeEditar } from "@/lib/hooks";
 import { useSku } from "@/lib/navegacion";
@@ -112,6 +112,11 @@ function Fila({
           <span className={cn("shrink-0 whitespace-nowrap font-mono text-[12.5px] font-medium", descartado && "line-through decoration-ink-3/60")}>{f.cod}</span>
           <span className="min-w-0 truncate text-ink-2">{f.nom}</span>
           {f.alerta && <TriangleAlert className="size-3.5 shrink-0 translate-y-[2px] text-critical" aria-label={f.alerta} />}
+          {!!f.ya_pedido && (
+            <span className="inline-flex shrink-0 translate-y-[1px] items-center gap-1 rounded-full border border-accent/40 bg-accent-wash px-1.5 text-[10.5px] font-medium text-accent-strong" title={`Ya pedido: ${f.ya_pedido_ref ?? ""}`}>
+              <PackageCheck className="size-3" /> ya pedido {num(f.ya_pedido)}
+            </span>
+          )}
         </div>
         <div className="truncate text-[11.5px] text-ink-3">{f.maquina ?? f.familia}</div>
       </div>
@@ -181,6 +186,8 @@ function OrdenInner() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [foco, setFoco] = useState(-1);
   const [ayuda, setAyuda] = useState(false);
+  const [verCubiertos, setVerCubiertos] = useState(false);
+  const cubiertos = data?.cubiertos ?? [];
   const ultimoSel = useRef<string | null>(null);
 
   // reflejar filtros en la URL (compartibles)
@@ -297,7 +304,7 @@ function OrdenInner() {
     const f = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (sku) return; // con el panel abierto no se navega la tabla
+      if (sku || ayuda || verCubiertos) return; // con el panel o un diálogo abierto no se navega la tabla
       const k = e.key.toLowerCase();
       const mover = (d: number) => {
         e.preventDefault();
@@ -330,7 +337,7 @@ function OrdenInner() {
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibles, foco, sel, puede, sku]);
+  }, [visibles, foco, sel, puede, sku, ayuda, verCubiertos]);
 
   const toggle = <T,>(s: Set<T>, x: T) => {
     const n = new Set(s);
@@ -351,6 +358,15 @@ function OrdenInner() {
               {data ? (
                 <>
                   {num(filas.length)} repuestos sugeridos con ventas hasta <span className="capitalize">{mesLargo(data.datos_hasta)}</span>. Ajustá cantidades, aprobá y exportá.
+                  {cubiertos.length > 0 && (
+                    <button
+                      onClick={() => setVerCubiertos(true)}
+                      className="ml-2 inline-flex items-center gap-1 rounded-full bg-accent-wash px-2 py-0.5 align-[1px] text-[12px] font-medium text-accent-strong transition-colors hover:bg-accent/25"
+                    >
+                      <PackageCheck className="size-3.5" />
+                      {cuenta(cubiertos.length, "código ya pedido", "códigos ya pedidos")} en planillas semanales
+                    </button>
+                  )}
                 </>
               ) : (
                 "Cargando…"
@@ -403,7 +419,7 @@ function OrdenInner() {
                 aria-pressed={clases.has(c)}
                 className={cn(
                   "ml-0.5 flex size-6 items-center justify-center rounded-full text-[12px] font-semibold transition-colors",
-                  clases.has(c) ? "bg-accent text-white" : "text-ink-2 hover:bg-surface-3 hover:text-ink",
+                  clases.has(c) ? "bg-accent text-accent-ink" : "text-ink-2 hover:bg-surface-3 hover:text-ink",
                 )}
               >
                 {c}
@@ -525,6 +541,49 @@ function OrdenInner() {
         )}
       </AnimatePresence>
 
+      <Dialogo
+        abierto={verCubiertos}
+        onCerrar={() => setVerCubiertos(false)}
+        ancho={620}
+        titulo="Ya pedidos en las planillas semanales"
+        descripcion={`Estos ${num(cubiertos.length)} códigos no se vuelven a pedir: lo que figura en las planillas (${num(cubiertos.reduce((a, c) => a + c.ya_pedido, 0))} u.) ya cubre el stock objetivo.`}
+      >
+        <div className="-mx-1 max-h-[55vh] overflow-y-auto px-1">
+          <table className="w-full text-[12.5px]">
+            <thead className="sticky top-0 bg-surface text-left text-[11.5px] text-ink-3">
+              <tr className="border-b border-border">
+                <th className="py-2 pr-3 font-medium">Código</th>
+                <th className="py-2 pr-3 font-medium">Planilla</th>
+                <th className="py-2 pr-3 text-right font-medium">Stock</th>
+                <th className="py-2 pr-3 text-right font-medium">Objetivo</th>
+                <th className="py-2 text-right font-medium">Ya pedido</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cubiertos.map((c) => (
+                <tr key={c.cod} className="border-b border-border last:border-0">
+                  <td className="max-w-[220px] py-2 pr-3">
+                    <button
+                      onClick={() => {
+                        setVerCubiertos(false);
+                        abrir(c.cod);
+                      }}
+                      className="block truncate font-mono text-[12px] text-ink hover:text-accent-strong hover:underline"
+                    >
+                      {c.cod}
+                    </button>
+                    <span className="block truncate text-[11.5px] text-ink-3">{c.nom}</span>
+                  </td>
+                  <td className="py-2 pr-3 font-mono text-[11.5px] text-ink-2">{c.ref}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{num(c.stock)}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums text-ink-2">{num(c.objetivo)}</td>
+                  <td className="py-2 text-right font-semibold tabular-nums">{num(c.ya_pedido)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Dialogo>
       <Dialogo abierto={ayuda} onCerrar={() => setAyuda(false)} titulo="Atajos de teclado" descripcion="Para revisar la orden sin soltar el teclado.">
         <dl className="space-y-2 text-[13px]">
           {[

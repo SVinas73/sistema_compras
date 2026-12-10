@@ -12,11 +12,17 @@ exporta la orden a Excel.
   con el pronóstico y el stock proyectado con y sin la compra.
 - **Precisión**: cuánto acertó el modelo en el pasado (backtest honesto).
 - **Órdenes anteriores**: cada orden generada, con lo que se aprobó, y su Excel.
+- **Reportes**: pedidos realizados, órdenes, decisiones y ventas entre las fechas que
+  elijas, en PDF (con el símbolo), Excel o CSV.
 - **Herramientas**: las compras de herramientas por máquina, que se usan solo como contexto.
 - **Datos**: subir planillas, activar o desactivar archivos, procesar y ver el historial de corridas.
 - **Asistente** (opcional): preguntas en lenguaje natural. Responde solo con tus datos.
 - **Usuarios**: roles de administrador, comprador y solo lectura.
 - `Ctrl/⌘ K` busca cualquier repuesto o máquina desde cualquier pantalla.
+
+Al entrar se ve primero el video de portada (una vez por pestaña; se puede saltar). El
+login explica la plataforma con una presentación animada, y mientras se procesa una
+corrida, en **Datos** aparece un minijuego simple que se puede cerrar.
 
 ## Cómo está armado
 
@@ -25,6 +31,7 @@ backend/   API en FastAPI: usuarios, archivos, corridas, orden, búsqueda y asis
 src/       el modelo: limpieza, features, LightGBM, backtest y orden de compra
 web/       la interfaz en Next.js (se exporta como sitio estático)
 main.py    la forma anterior de correr todo por consola (sigue funcionando)
+marca/     símbolo y video de portada originales (ver marca/LEEME.md)
 ```
 
 - Un solo servidor: FastAPI responde `/api/*` y sirve la interfaz ya compilada
@@ -165,6 +172,33 @@ código ni en el repo.
 - *Maestro de artículos*, *histórico EDINTOR* y *solicitudes de taller*: uno a la vez.
   El nuevo reemplaza al anterior, que queda guardado e inactivo.
 - Cualquier planilla cargada se puede descargar desde la tabla de archivos.
+
+**Pedidos de cada semana.** Subí el Excel de lo que pediste con este nombre (la fecha
+va como DDMMAAAA):
+
+| Pedido | Nombre |
+|---|---|
+| Reposición INGCO | `REPINGCO10122026.xlsx` |
+| Repuestos nuevos INGCO | `NUEINGCO10122026.xlsx` |
+| Reposición WADFOW | `REPWAD10122026.xlsx` |
+| Repuestos nuevos WADFOW | `NUEWAD10122026.xlsx` |
+
+Las columnas son las de siempre: código, descripción (*Spare parts name*), cantidad
+(*Qty*) y, si querés, observaciones. Pueden estar todas activas a la vez; si subís de
+nuevo una planilla con el mismo nombre, reemplaza a la anterior.
+
+Antes de sugerir comprar un código, el sistema mira estas planillas:
+- Si el ERP **no** muestra nada en camino para ese código, cuenta lo pedido en los
+  últimos 4 meses (el plazo del proveedor; lo más viejo ya debería estar en el stock).
+- Lo pedido **después** de la fecha de la planilla de ventas se cuenta siempre: el ERP
+  todavía no podía tenerlo. Esa fecha es el día en que se subió la planilla de ventas.
+
+Lo que se cuenta se resta de la compra. En la orden se ven los códigos que ya no se
+piden por esto, y la ficha de cada repuesto dice en qué planilla y fecha aparece.
+
+**Reportes.** En **Reportes** elegís el tipo, las fechas (o un atajo: esta semana, este
+mes, últimos 3 meses...) y lo bajás en PDF, Excel o CSV. El CSV usa `;` y coma decimal,
+para que Excel en español lo abra bien.
 
 **Órdenes.** Cada vez que se procesa se genera una orden nueva y pasa a ser la vigente;
 la anterior no se borra ni se modifica. En **Órdenes anteriores** se ve cada orden con lo

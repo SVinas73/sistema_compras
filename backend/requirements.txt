@@ -4,4 +4,5 @@ uvicorn[standard]
 sqlalchemy==2.1.10
 pyjwt==2.15.0
 python-multipart
+reportlab==5.0.1        # reportes en PDF (trae pillow)
 psycopg[binary]          # solo si se usa Postgres (SC_DATABASE_URL=postgresql+psycopg://...)

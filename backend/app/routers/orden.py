@@ -93,16 +93,31 @@ def listar(todos: bool = False, corrida: int | None = None, db: Session = Depend
             "comprar": "sugerido", "cantidad": "cantidad", "cant_master": "caja", "Fob": "fob",
             "inversion_final": "inversion", "alcance_meses": "alcance", "prob_demanda": "prob",
             "pred_esperada": "demanda_horizonte", "objetivo": "objetivo", "posicion": "posicion",
-            "stock_fisico": "stock", "en_camino": "en_camino", "pendiente_entregar": "pendiente",
+            "stock_fisico": "stock", "en_camino": "en_camino", "pedido_semanal": "ya_pedido",
+            "pedido_ref": "ya_pedido_ref", "pendiente_entregar": "pendiente",
             "ventas_ult_3m": "ventas_3m", "tendencia": "tendencia", "meses_desde_ultima_venta": "meses_sin_venta",
             "tamano": "tamano", "estado": "estado", "nota": "nota", "editado": "editado"}
+    p = p.reindex(columns=list(dict.fromkeys(list(p.columns) + list(cols))))  # corridas viejas sin columnas nuevas
     out = p[list(cols)].rename(columns=cols)
     filas = R.registros(out)
     for f in filas:
         f["spark"] = spark.get(f["cod"], [])
     meses = [d.strftime("%Y-%m") for d in R.matriz_ventas(c.id).columns[-12:]]
     return {"corrida_id": c.id, "datos_hasta": c.datos_hasta, "meses_spark": meses, "filas": filas,
-            "editable": c.id == R.corrida_vigente(db).id, "completa": True}
+            "editable": c.id == R.corrida_vigente(db).id, "completa": True, "cubiertos": _cubiertos(c.id)}
+
+
+def _cubiertos(cid: int) -> list[dict]:
+    """Códigos que NO se piden porque ya están en las planillas semanales."""
+    p = R.panel(cid)
+    if "pedido_semanal" not in p:
+        return []
+    x = p[(p["pedido_semanal"].fillna(0) > 0) & (p["comprar"].fillna(0) <= 0)] \
+        .sort_values("pedido_semanal", ascending=False)
+    return R.registros(x[["cod_articulo", "nom_articulo", "pedido_semanal", "pedido_ref", "stock_fisico",
+                          "objetivo"]].rename(columns={"cod_articulo": "cod", "nom_articulo": "nom",
+                                                       "pedido_semanal": "ya_pedido", "pedido_ref": "ref",
+                                                       "stock_fisico": "stock"}))
 
 
 def _orden_sin_resultados(db, c) -> dict:

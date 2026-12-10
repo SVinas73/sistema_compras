@@ -27,6 +27,7 @@ import { Boton } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Pill } from "@/components/ui/badges";
 import { Dialogo } from "@/components/ui/dialogo";
+import { JuegoCarrito } from "@/components/juego/carrito";
 
 const FASES = [
   { id: "preparacion", label: "Preparar archivos", desde: 0 },
@@ -45,13 +46,29 @@ const DESCRIPCION: Record<string, string> = {
   historico: "Ventas de repuestos de años anteriores (EDINTOR) para alargar la historia del pronóstico.",
   taller: "Pedidos de repuestos del taller (señal temprana de demanda).",
   compras_herramientas: "Herramientas compradas por mes. Sólo de contexto.",
+  pedidos:
+    "Lo que pediste cada semana. Nombre: REPINGCO / NUEINGCO / REPWAD / NUEWAD + fecha (ej. REPINGCO10122026). Si un código no figura en camino, el sistema mira acá antes de volver a pedirlo.",
 };
 
 /** Qué pasa al subir otro archivo del mismo tipo */
 const AL_SUBIR: Record<string, string> = {
   ventas: "Se suman: si un mes está en dos, gana el más nuevo. El stock sale siempre del más nuevo.",
   compras_herramientas: "Se suman todos los archivos activos.",
+  pedidos: "Se suman todas. Si volvés a subir la misma planilla (mismo nombre y fecha), reemplaza a la anterior.",
 };
+
+/** Fecha corta de una planilla de pedido (AAAA-MM-DD → DD/MM/AAAA) */
+function fechaPedido(f?: unknown) {
+  const s = String(f ?? "");
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : "";
+}
+
+/** Período que cubre un archivo, para mostrar en tarjetas y tabla */
+function periodoArchivo(x: ArchivoInfo) {
+  if (x.tipo === "pedidos") return fechaPedido(x.resumen?.fecha);
+  const r = x.resumen ?? {};
+  return r.desde && r.hasta ? `${mesCorto(String(r.desde))} → ${mesCorto(String(r.hasta))}` : "";
+}
 
 interface Subida {
   id: string;
@@ -96,8 +113,9 @@ function ZonaCarga({ puede }: { puede: boolean }) {
       setSubidas((s): Subida[] => [{ id, nombre: file.name, progreso: 0, estado: "subiendo" as const }, ...s].slice(0, 6));
       try {
         const a = await subirArchivo(file, (p) => setSubidas((s) => s.map((x) => (x.id === id ? { ...x, progreso: p } : x))));
+        const per = periodoArchivo(a);
+        const rango = per ? ` · ${a.tipo === "pedidos" ? `${a.resumen?.clase_nombre} ${a.resumen?.marca} del ` : ""}${per}` : "";
         const r = a.resumen ?? {};
-        const rango = r.desde && r.hasta ? ` · ${mesCorto(String(r.desde))} → ${mesCorto(String(r.hasta))}` : "";
         setSubidas((s) => s.map((x) => (x.id === id ? { ...x, progreso: 1, estado: "ok", mensaje: `${a.etiqueta}${rango}` } : x)));
         toast.success(`Detectado: ${a.etiqueta}`, { description: `${file.name}${rango}` });
         (r.avisos ?? []).forEach((av) => toast.warning(av));
@@ -139,11 +157,15 @@ function ZonaCarga({ puede }: { puede: boolean }) {
           !puede && "pointer-events-none opacity-60",
         )}
       >
-        <motion.div animate={{ y: arrastrando ? -4 : 0, scale: arrastrando ? 1.08 : 1 }} className="mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-surface text-accent shadow-card">
+        <motion.div animate={{ y: arrastrando ? -4 : 0, scale: arrastrando ? 1.08 : 1 }} className="mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-surface text-accent-strong shadow-card">
           <UploadCloud className="size-5" />
         </motion.div>
         <p className="text-[14px] font-medium">{arrastrando ? "Soltá para subir" : "Arrastrá las planillas o hacé clic"}</p>
         <p className="mt-1 text-[12.5px] text-ink-3">.xls, .xlsx o .csv · se detecta solo qué es cada archivo</p>
+        <p className="mt-0.5 text-[12px] text-ink-3">
+          Pedidos de la semana: nombralos <span className="font-mono text-ink-2">REPINGCO10122026</span>, <span className="font-mono text-ink-2">NUEINGCO…</span>, <span className="font-mono text-ink-2">REPWAD…</span> o{" "}
+          <span className="font-mono text-ink-2">NUEWAD…</span>
+        </p>
         <input ref={input} type="file" multiple accept=".xls,.xlsx,.csv" className="hidden" onChange={(e) => e.target.files && procesar(e.target.files)} />
       </div>
       <AnimatePresence initial={false}>
@@ -151,7 +173,7 @@ function ZonaCarga({ puede }: { puede: boolean }) {
           <motion.div key={s.id} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
             <div className="mt-2 flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
               {s.estado === "subiendo" ? (
-                <Loader2 className="size-4 animate-spin text-accent" />
+                <Loader2 className="size-4 animate-spin text-accent-strong" />
               ) : s.estado === "ok" ? (
                 <CircleCheck className="size-4 text-good" />
               ) : (
@@ -217,7 +239,7 @@ function Corriendo({ c, enGithub }: { c: CorridaResumen; enGithub?: boolean }) {
     <div className="space-y-4">
       {esperando && enGithub && (
         <div className="flex items-start gap-2.5 rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-[12.5px] text-ink-2">
-          <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-accent" />
+          <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-accent-strong" />
           <div>
             <div className="font-medium text-ink">GitHub está preparando una máquina para el modelo</div>
             <div className="tnum mt-0.5 text-ink-3">
@@ -245,7 +267,7 @@ function Corriendo({ c, enGithub }: { c: CorridaResumen; enGithub?: boolean }) {
               <span
                 className={cn(
                   "flex size-[18px] shrink-0 items-center justify-center rounded-full border text-[10px]",
-                  hecho ? "border-good bg-good text-white" : actual ? "border-accent text-accent" : "border-border-strong",
+                  hecho ? "border-good bg-good text-white" : actual ? "border-accent text-accent-strong" : "border-border-strong",
                 )}
               >
                 {hecho ? <Check className="size-3" strokeWidth={3} /> : actual ? <Loader2 className="size-3 animate-spin" /> : j + 1}
@@ -269,6 +291,7 @@ export default function DatosPagina() {
   const puede = usePuedeEditar();
   const [borrar, setBorrar] = useState<ArchivoInfo | null>(null);
   const [verCorrida, setVerCorrida] = useState<number | null>(null);
+  const [juego, setJuego] = useState<{ id: number; cerrado: boolean } | null>(null);
   const { data: a } = useQuery({ queryKey: ["archivos"], queryFn: () => api<Archivos>("/archivos") });
   const { data: corridas } = useQuery({
     queryKey: ["corridas"],
@@ -282,6 +305,11 @@ export default function DatosPagina() {
     enabled: !!(enCurso || verCorrida),
     refetchInterval: enCurso ? 1200 : false,
   });
+
+  useEffect(() => {
+    if (enCurso && juego?.id !== enCurso.id) setJuego({ id: enCurso.id, cerrado: false });
+  }, [enCurso, juego?.id]);
+  const finJuego = juego && !enCurso ? corridas?.find((c) => c.id === juego.id)?.estado : undefined;
 
   const previo = useRef<number | null>(null);
   useEffect(() => {
@@ -334,6 +362,16 @@ export default function DatosPagina() {
       <Encabezado titulo="Datos" sub="Subí las planillas, revisá qué está activo y procesá. Cada corrida guarda los archivos que usó." />
       <div className="grid grid-cols-1 gap-4 px-8 xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="space-y-4">
+          <AnimatePresence initial={false}>
+            {juego && !juego.cerrado && (
+              <motion.div key="juego" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}>
+                <JuegoCarrito
+                  fin={finJuego === "ok" ? "ok" : finJuego === "error" ? "error" : undefined}
+                  onCerrar={() => setJuego((j) => (j ? { ...j, cerrado: true } : j))}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
           <Card className="p-5">
             <ZonaCarga puede={puede} />
           </Card>
@@ -342,8 +380,10 @@ export default function DatosPagina() {
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
             {(a?.tipos ?? []).map((t) => {
               const activos = (a?.archivos ?? []).filter((x) => x.tipo === t.tipo && x.activo);
-              const desde = activos.map((x) => x.resumen?.desde).filter(Boolean).sort()[0] as string | undefined;
-              const hasta = activos.map((x) => x.resumen?.hasta).filter(Boolean).sort().at(-1) as string | undefined;
+              const fechas = t.tipo === "pedidos" ? activos.map((x) => String(x.resumen?.fecha ?? "")).filter(Boolean).sort() : [];
+              const desde = (t.tipo === "pedidos" ? fechas[0] : activos.map((x) => x.resumen?.desde).filter(Boolean).sort()[0]) as string | undefined;
+              const hasta = (t.tipo === "pedidos" ? fechas.at(-1) : activos.map((x) => x.resumen?.hasta).filter(Boolean).sort().at(-1)) as string | undefined;
+              const fmt = (v: string) => (t.tipo === "pedidos" ? fechaPedido(v).slice(0, 5) : mesCorto(v));
               return (
                 <div key={t.tipo} className={cn("card p-4", t.obligatorio && !t.activos && "border-warning/50")}>
                   <div className="flex items-start justify-between gap-2">
@@ -364,11 +404,11 @@ export default function DatosPagina() {
                     <span className="text-ink-2">{t.activos ? `${t.activos} activo${t.activos > 1 ? "s" : ""}` : "Sin cargar"}</span>
                     {desde && hasta && (
                       <span className="tnum text-ink-3">
-                        {mesCorto(desde)} → <span className="font-medium text-ink">{mesCorto(hasta)}</span>
+                        {fmt(desde)} → <span className="font-medium text-ink">{fmt(hasta)}</span>
                       </span>
                     )}
                     {t.tipo === "compras_herramientas" && (
-                      <a href="/api/archivos/plantilla/compras_herramientas" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+                      <a href="/api/archivos/plantilla/compras_herramientas" className="inline-flex items-center gap-1 font-medium text-accent-strong hover:underline">
                         <Download className="size-3" /> Plantilla
                       </a>
                     )}
@@ -405,7 +445,7 @@ export default function DatosPagina() {
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-ink-2">{x.etiqueta}</td>
-                      <td className="tnum whitespace-nowrap px-3 py-2.5 text-ink-2">{x.resumen?.desde && x.resumen?.hasta ? `${mesCorto(String(x.resumen.desde))} → ${mesCorto(String(x.resumen.hasta))}` : "—"}</td>
+                      <td className="tnum whitespace-nowrap px-3 py-2.5 text-ink-2">{periodoArchivo(x) || "—"}</td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-ink-2">
                         <div>{haceCuanto(x.subido)}</div>
                         <div className="text-[11.5px] text-ink-3">{x.subido_por ?? "importado"}</div>
@@ -444,7 +484,7 @@ export default function DatosPagina() {
                   <>
                     {a?.cambios_sin_procesar && (
                       <div className="mb-3 flex items-start gap-2 rounded-lg border border-accent/30 bg-accent-wash px-3 py-2 text-[12.5px]">
-                        <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-accent" />
+                        <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-accent-strong" />
                         Hay cambios en los archivos que la orden actual no incluye.
                       </div>
                     )}
@@ -473,7 +513,7 @@ export default function DatosPagina() {
               titulo="Historial de corridas"
               sub="La última correcta es la vigente"
               acciones={
-                <Link href="/historial" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+                <Link href="/historial" className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-strong hover:underline">
                   Órdenes anteriores <ChevronRight className="size-3.5" />
                 </Link>
               }
@@ -490,7 +530,7 @@ export default function DatosPagina() {
                         ) : c.estado === "error" ? (
                           <CircleX className="size-4 text-critical" />
                         ) : (
-                          <Loader2 className="size-4 animate-spin text-accent" />
+                          <Loader2 className="size-4 animate-spin text-accent-strong" />
                         )}
                       </span>
                       <span className="min-w-0 flex-1">

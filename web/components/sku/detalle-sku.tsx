@@ -37,7 +37,7 @@ const TONO = {
   sube: { icon: ArrowUpRight, color: "var(--good)" },
   baja: { icon: ArrowDownRight, color: "var(--serious)" },
   alerta: { icon: TriangleAlert, color: "var(--critical)" },
-  info: { icon: Info, color: "var(--accent)" },
+  info: { icon: Info, color: "var(--accent-strong)" },
   neutro: { icon: CircleMinus, color: "var(--ink-3)" },
 } as const;
 
@@ -178,7 +178,11 @@ export function ContenidoSku({ a }: { a: Articulo }) {
       {/* números clave */}
       <div className="card grid grid-cols-3 divide-x divide-border sm:grid-cols-6 [&>*:nth-child(n+4)]:border-t [&>*:nth-child(n+4)]:border-border sm:[&>*:nth-child(n+4)]:border-t-0">
         <Dato label="Stock físico" valor={num(n.stock_fisico)} alerta={(n.stock_fisico ?? 0) <= 0} />
-        <Dato label="En camino" valor={num(n.en_camino)} />
+        <Dato
+          label="En camino"
+          valor={num((n.en_camino ?? 0) + (n.pedido_semanal ?? 0))}
+          nota={(n.pedido_semanal ?? 0) > 0 ? `${num(n.pedido_semanal)} de planillas semanales` : undefined}
+        />
         <Dato label="Pendiente entregar" valor={num(n.pendiente_entregar)} />
         <Dato label="Vendido 3 meses" valor={num(n.ventas_ult_3m)} />
         <Dato label="Alcanza para" valor={alcance == null ? "—" : alcance < 0 ? "0 m" : `${num(alcance, 1)} m`} alerta={alcance != null && alcance < a.lead_time} nota={`proveedor: ${a.lead_time} m`} />
@@ -289,7 +293,7 @@ export function ContenidoSku({ a }: { a: Articulo }) {
               </li>
             ))}
           </ul>
-          <Link href={rutaFamilia(a.familia)} className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+          <Link href={rutaFamilia(a.familia)} className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent-strong hover:underline">
             Ver toda la máquina <ChevronRight className="size-3.5" />
           </Link>
         </Seccion>
@@ -309,12 +313,36 @@ export function ContenidoSku({ a }: { a: Articulo }) {
         </Seccion>
       </div>
 
+      {!!a.pedidos_semanales?.length && (
+        <Seccion titulo="En las planillas semanales" sub="Dónde aparece este código en los pedidos que subiste (REPINGCO, NUEWAD…)">
+          <ul className="space-y-1.5">
+            {a.pedidos_semanales.map((p, i) => (
+              <li key={`${p.planilla}-${i}`} className="flex items-start justify-between gap-3 border-b border-border pb-1.5 text-[12.5px] last:border-0">
+                <span className="min-w-0">
+                  <span className="font-mono text-[12px] text-ink">{p.planilla}</span>
+                  <span className="ml-2 text-ink-3">
+                    {p.clase === "REP" ? "Reposición" : "Nuevos"} · {p.marca} · {p.fecha.slice(8, 10)}/{p.fecha.slice(5, 7)}/{p.fecha.slice(0, 4)}
+                  </span>
+                  {p.observaciones && <span className="block truncate text-[11.5px] text-ink-3">{p.observaciones}</span>}
+                </span>
+                <span className="tnum shrink-0 font-medium">{num(p.cantidad)} u.</span>
+              </li>
+            ))}
+          </ul>
+          {!!a.ya_pedido?.unidades && (
+            <p className="mt-3 rounded-lg border border-accent/30 bg-accent-wash px-3 py-2 text-[12px] text-ink-2">
+              Se descuentan <span className="font-medium text-ink">{num(a.ya_pedido.unidades)} u.</span> de la compra: el ERP todavía no las muestra en camino.
+            </p>
+          )}
+        </Seccion>
+      )}
+
       {!!a.pedidos_anteriores?.length && (
         <Seccion titulo="Pedidos anteriores de este código" sub="Lo aprobado en órdenes anteriores">
           <ul className="space-y-1.5">
             {a.pedidos_anteriores.map((p) => (
               <li key={p.corrida_id} className="flex items-center justify-between gap-3 border-b border-border pb-1.5 text-[12.5px] last:border-0">
-                <Link href={`/historial?c=${p.corrida_id}`} className="text-ink-2 hover:text-accent hover:underline">
+                <Link href={`/historial?c=${p.corrida_id}`} className="text-ink-2 hover:text-accent-strong hover:underline">
                   Orden #{p.corrida_id} · <span className="capitalize">{mesLargo(p.datos_hasta)}</span>
                 </Link>
                 <span className="tnum font-medium">
