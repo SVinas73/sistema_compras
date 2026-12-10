@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p 3000",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "exportar": "SC_EXPORTAR=1 next build"
   },
   "dependencies": {
     "@react-three/fiber": "^9.8.2",

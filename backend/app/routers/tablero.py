@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .. import resultados as R
 from ..db import get_db
 from ..deps import usuario_actual
-from ..models import Ajuste, Archivo, CompraHerramienta, Corrida
+from ..models import Archivo, CompraHerramienta, Corrida
 from .orden import filas_orden
 
 router = APIRouter(tags=["tablero"])

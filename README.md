@@ -22,16 +22,64 @@ exporta la orden a Excel.
 ```
 backend/   API en FastAPI: usuarios, archivos, corridas, orden, búsqueda y asistente
 src/       el modelo: limpieza, features, LightGBM, backtest y orden de compra
-web/       la interfaz en Next.js
+web/       la interfaz en Next.js (se exporta como sitio estático)
 main.py    la forma anterior de correr todo por consola (sigue funcionando)
 ```
 
-- El navegador habla solo con Next. Next reenvía `/api/*` al backend, así que la
-  sesión queda en una cookie del mismo sitio y no hace falta CORS.
-- Cada corrida se procesa en un proceso aparte y guarda sus resultados. La orden y las
-  decisiones quedan atadas a esa corrida.
-- La base de datos es SQLite por defecto y sirve Postgres si se configura
-  `SC_DATABASE_URL`. Los archivos y resultados se guardan en `SC_DATA_DIR`.
+- Un solo servidor: FastAPI responde `/api/*` y sirve la interfaz ya compilada
+  (`web/out`). La sesión es una cookie del mismo sitio, sin CORS.
+- Cada corrida se procesa aparte (en tu máquina, un proceso; en la nube, GitHub
+  Actions) y guarda sus resultados. La orden y las decisiones quedan atadas a esa corrida.
+- La base es SQLite por defecto y Postgres si se configura `SC_DATABASE_URL`. Los
+  archivos van a `SC_DATA_DIR`; con Supabase configurado van al bucket y el disco es
+  solo una caché.
+
+## Publicarlo gratis: Render + Supabase + GitHub Actions
+
+```
+Navegador ──► Render (web + API, gratis) ──► Supabase (Postgres + archivos)
+                    │ botón «Procesar»                ▲
+                    └──► GitHub Actions (corre el modelo) ┘
+```
+
+Render publica la app y se actualiza solo con cada merge a `main`. El modelo no entra
+en la memoria del plan gratis de Render, así que lo ejecuta GitHub Actions: el botón
+**Procesar** le pide a GitHub que corra el workflow `procesar.yml`, que lee y escribe
+en Supabase. La pantalla va mostrando el avance.
+
+**1. Supabase.** Creá un proyecto y, en Storage, un bucket **privado** llamado `datos`.
+Anotá: la dirección de Postgres (Connect → Session pooler), la Project URL
+(`https://<id>.supabase.co`) y la clave secreta (API Keys → Secret key `sb_secret_…`,
+o la `service_role` de las claves viejas).
+
+**2. Secretos del repo en GitHub** (Settings → Secrets and variables → Actions →
+New repository secret): `SC_DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`.
+
+**3. Token para el botón.** En GitHub → Settings → Developer settings → Fine-grained
+tokens, creá uno solo para este repositorio con el permiso **Actions: Read and write**.
+Ese valor es `SC_GITHUB_TOKEN` en Render. Elegí una fecha de vencimiento larga y
+renovalo cuando venza: si vence, la app avisa al tocar Procesar.
+
+**4. Render.** New → Blueprint → elegí este repositorio. Toma `render.yaml` y te pide
+los secretos: los tres de Supabase, `SC_GITHUB_TOKEN`, el email y la clave del primer
+administrador (`SC_ADMIN_EMAIL`, `SC_ADMIN_PASSWORD`, mínimo 8 caracteres) y,
+si querés el asistente, `ANTHROPIC_API_KEY`.
+
+**5. Primeros datos.** En GitHub → Actions, ejecutá **«Cargar planillas del repo a la
+app»** (sube las planillas de `data/raw`). Después entrá a la app y tocá **Procesar**
+en la pantalla Datos (tarda unos 5 minutos).
+
+Los secretos van solo en esos paneles, nunca en el código ni en el repo.
+
+**Límites de lo gratis**
+
+- Render duerme el servicio tras 15 minutos sin uso: la primera visita tarda
+  ~1 minuto en despertar.
+- Supabase pausa el proyecto tras 7 días sin actividad; se reactiva desde su panel.
+- GitHub Actions da 2000 minutos por mes en repos privados (cada corrida usa ~5).
+- Supabase gratis acepta archivos de hasta 50 MB.
+- Se guardan las últimas 4 corridas correctas (`SC_CORRIDAS_A_GUARDAR`); las más
+  viejas se borran del bucket.
 
 ## Correr en tu máquina
 
@@ -55,7 +103,8 @@ En otra terminal:
 cd web && npm install && npm run dev
 ```
 
-Abrí http://localhost:3000 y entrá con el usuario que creaste.
+Abrí http://localhost:3000 y entrá con el usuario que creaste. En desarrollo Next
+reenvía `/api/*` al backend (`SC_API_URL`, por defecto `http://127.0.0.1:8000`).
 
 **Primeros datos.** Subí las planillas desde la pantalla **Datos** y tocá
 **Procesar**. Si querés usar las planillas que ya están en `data/raw` del repo, este
@@ -67,6 +116,8 @@ python -m backend.cli importar-repo
 
 ## Con Docker
 
+Es la misma imagen que usa Render.
+
 ```bash
 cp .env.example .env
 ```
@@ -76,31 +127,28 @@ docker compose up -d --build
 ```
 
 ```bash
-docker compose exec backend python -m backend.cli crear-admin --email vos@empresa.com
+docker compose exec app python -m backend.cli crear-admin --email vos@empresa.com
 ```
 
-La app queda en http://localhost:3000. Solo se publica el frontend: el backend no
-queda expuesto. Los datos viven en el volumen `datos`.
-
-Para importar las planillas del repo dentro de Docker:
-
-```bash
-docker compose run --rm -v ./data:/app/data:ro backend python -m backend.cli importar-repo
-```
+La app queda en http://localhost:8000. Los datos viven en el volumen `datos`.
 
 ## Variables de entorno
 
 | Variable | Para qué | Por defecto |
 |---|---|---|
-| `SC_DATA_DIR` | Carpeta de la base, archivos subidos y resultados | `storage/` |
-| `SC_DATABASE_URL` | Postgres, p. ej. `postgresql+psycopg://usuario:clave@host/compras` | SQLite en `SC_DATA_DIR` |
+| `SC_DATA_DIR` | Carpeta de la base, archivos y resultados (caché si hay Supabase) | `storage/` |
+| `SC_DATABASE_URL` | Postgres, p. ej. `postgresql://usuario:clave@host:5432/postgres` | SQLite en `SC_DATA_DIR` |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` | Guardar archivos y resultados en Supabase Storage | vacío (disco local) |
+| `SC_BUCKET` | Bucket de Supabase | `datos` |
+| `SC_CORRIDAS_A_GUARDAR` | Corridas correctas que se conservan | `4` |
+| `SC_GITHUB_TOKEN` / `SC_GITHUB_REPO` | «Procesar» corre en GitHub Actions | vacío (corre en el servidor) |
+| `SC_ADMIN_EMAIL` / `SC_ADMIN_PASSWORD` | Crea el primer administrador si no hay usuarios | vacío |
 | `SC_SECRET_KEY` | Firma de las sesiones | se genera sola y se guarda en `SC_DATA_DIR` |
 | `SC_COOKIE_SECURE` | Poner `true` cuando la app se sirve por HTTPS | `false` |
 | `SC_SESION_HORAS` | Duración de la sesión | `168` (7 días) |
 | `SC_MAX_UPLOAD_MB` | Tamaño máximo por archivo | `80` |
 | `ANTHROPIC_API_KEY` | Activa el asistente | vacío (asistente apagado) |
 | `SC_MODELO_ASISTENTE` | Modelo del asistente | `claude-opus-5-5` |
-| `SC_API_URL` | Dirección del backend vista por Next. **Se fija al compilar** (`npm run build`) | `http://127.0.0.1:8000` |
 
 La clave del asistente va solo en el servidor, como variable de entorno. Nunca va en el
 código ni en el repo.
@@ -139,7 +187,7 @@ python -m pytest backend/tests tests -q
 ```
 
 ```bash
-cd web && npm run typecheck && npm run build
+cd web && npm run typecheck && npm run exportar
 ```
 
 Las dos corren solas en GitHub Actions con cada push (`.github/workflows/ci.yml`).

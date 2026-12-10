@@ -230,6 +230,8 @@ export interface Archivos {
   archivos: ArchivoInfo[];
   tipos: { tipo: string; etiqueta: string; multiple: boolean; obligatorio: boolean; activos: number }[];
   cambios_sin_procesar: boolean;
+  /** Dónde corre «Procesar»: en el servidor o en GitHub Actions */
+  ejecutor?: "local" | "github";
 }
 
 export type ResultadoBusqueda =

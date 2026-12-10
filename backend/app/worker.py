@@ -1,11 +1,16 @@
 """
 Worker de corridas: `python -m backend.app.worker <corrida_id>`.
 
-Corre en un PROCESO aparte (el servidor web no se bloquea ni comparte
-memoria con el entrenamiento). Arma una carpeta de trabajo con los archivos
-activos, ejecuta src.pipeline, guarda los resultados (parquet) y reconstruye
-el índice vectorial.
+Corre en un PROCESO aparte: en la misma máquina que el servidor o en GitHub
+Actions (ver .github/workflows/procesar.yml). Arma una carpeta de trabajo con
+los archivos activos, ejecuta src.pipeline, guarda los resultados (parquet) y
+reconstruye el índice vectorial. Con Supabase configurado, baja las planillas
+del bucket y sube allí los resultados.
+
+`python -m backend.app.worker --fallo <corrida_id> "motivo"` marca una corrida
+como fallida (lo usa el workflow si el proceso muere sin avisar).
 """
+import os
 import shutil
 import sys
 import traceback
@@ -20,12 +25,16 @@ sys.path.insert(0, str(RAIZ))
 from src import config as cfg, pipeline, tamano  # noqa: E402
 
 from . import archivos as arch  # noqa: E402
+from .almacen import almacen, clave_archivo, clave_corrida  # noqa: E402
 from .db import SessionLocal, crear_tablas  # noqa: E402
 from .indice import construir as construir_indice  # noqa: E402
-from .models import Archivo, Corrida, ahora  # noqa: E402
+from .models import Archivo, Corrida, Vector, ahora  # noqa: E402
 from .settings import get_settings  # noqa: E402
 
 DESTINO = {"ventas": "raw", "maestro": "raw", "historico": "historico", "taller": "taller"}
+
+RESULTADOS = ("panel", "historia", "backtest", "backtest_preds", "boletin", "importancia")
+MAX_LOG = 8000
 
 COLS_PANEL = [
     "cod_articulo", "nom_articulo", "familia", "maquina", "tamano", "clase_abc", "urgencia",
@@ -48,14 +57,20 @@ def _armar_carpeta(db, corrida: Corrida, work: Path) -> list[dict]:
     for a in activos:
         if a.tipo not in DESTINO:
             continue
-        src = Path(a.ruta)
+        try:
+            src = almacen().asegurar(clave_archivo(a))
+        except FileNotFoundError:
+            raise RuntimeError(f"No se encontró el archivo «{a.nombre}». Volvé a subirlo en «Datos».")
         nombre = f"{a.id:05d}_{Path(a.nombre).name}"
         shutil.copy2(src, work / DESTINO[a.tipo] / nombre)
         usados.append({"id": a.id, "tipo": a.tipo, "nombre": a.nombre})
     if not any(u["tipo"] == "ventas" for u in usados):
         raise RuntimeError("No hay una planilla de ventas activa. Cargá una en «Datos».")
-    # Memoria del boletín de aprendizaje
-    hist = get_settings().historial
+    # Memoria del boletín de aprendizaje (la primera vez se parte de la del repo)
+    hist = almacen().bajar_carpeta("historial")
+    semilla = RAIZ / "data" / "processed" / "historial"
+    if not any(hist.iterdir()) and semilla.exists():
+        shutil.copytree(semilla, hist, dirs_exist_ok=True)
     shutil.copytree(hist, work / "processed" / "historial", dirs_exist_ok=True)
     return usados
 
@@ -68,7 +83,7 @@ def _enriquecer(panel: pd.DataFrame, db) -> pd.DataFrame:
     mapa = {}
     if maestro:
         try:
-            m = arch.leer_maestro(Path(maestro.ruta))
+            m = arch.leer_maestro(almacen().asegurar(clave_archivo(maestro)))
             mapa = dict(zip(m["familia"], m["nombre"]))
         except Exception as e:  # el maestro es opcional: nunca rompe la corrida
             print(f"  (maestro ignorado: {e})")
@@ -109,6 +124,33 @@ def _metricas(r) -> dict:
             "cortes": bt.to_dict(orient="records")}
 
 
+def _retener(db, actual: int) -> None:
+    """Deja solo las últimas N corridas correctas con resultados (el plan gratis
+    de Supabase tiene poco espacio). Las decisiones y el historial quedan en la base."""
+    n = get_settings().corridas_a_guardar
+    ok = [c.id for c in db.query(Corrida.id).filter(Corrida.estado == "ok").order_by(Corrida.id.desc())]
+    viejas = [cid for cid in ok[n:] if cid != actual]
+    for cid in viejas:
+        try:
+            almacen().borrar_carpeta(f"runs/{cid}")
+        except Exception as e:   # nunca rompe una corrida que salió bien
+            print(f"  (no se pudo borrar la corrida {cid}: {e})", flush=True)
+    if viejas:
+        db.query(Vector).filter(Vector.corrida_id.in_(viejas)).delete(synchronize_session=False)
+        db.commit()
+        print(f"  Corridas viejas archivadas: {', '.join(map(str, viejas))}", flush=True)
+
+
+def marcar_fallo(corrida_id: int, motivo: str) -> None:
+    crear_tablas()
+    with SessionLocal() as db:
+        c = db.get(Corrida, corrida_id)
+        if c and c.estado in ("pendiente", "corriendo"):
+            c.estado, c.fin, c.error = "error", ahora(), motivo
+            c.mensaje = motivo[:290]
+            db.commit()
+
+
 def ejecutar(corrida_id: int) -> None:
     crear_tablas()
     s = get_settings()
@@ -116,7 +158,20 @@ def ejecutar(corrida_id: int) -> None:
     carpeta.mkdir(parents=True, exist_ok=True)
     db = SessionLocal()
     corrida = db.get(Corrida, corrida_id)
-    corrida.estado, corrida.inicio = "corriendo", ahora()
+    if corrida is None:
+        sys.exit(f"No existe la corrida {corrida_id}")
+    if corrida.estado not in ("pendiente", "corriendo"):
+        sys.exit(f"La corrida {corrida_id} ya terminó ({corrida.estado})")
+    corrida.estado, corrida.inicio, corrida.actualizada = "corriendo", ahora(), ahora()
+    lineas: list[str] = []
+
+    def anotar(texto: str) -> None:
+        print(texto, flush=True)
+        lineas.append(texto)
+        corrida.log = "\n".join(lineas)[-MAX_LOG:]
+
+    donde = os.getenv("SC_DONDE_CORRE")
+    anotar(f"Corrida #{corrida_id}" + (f" · {donde}" if donde else ""))
     db.commit()
 
     def progreso(fase, pct, msg):
@@ -126,8 +181,9 @@ def ejecutar(corrida_id: int) -> None:
             return
         pct = min(float(pct), 0.96) if fase != "guardado" else float(pct)
         corrida.fase, corrida.progreso, corrida.mensaje = fase, pct, msg
+        corrida.actualizada = ahora()
+        anotar(f"[{int(pct * 100):3d}%] {msg}")
         db.commit()
-        print(f"[{int(pct * 100):3d}%] {msg}", flush=True)
 
     try:
         progreso("preparacion", 0.01, "Preparando archivos activos")
@@ -149,15 +205,22 @@ def ejecutar(corrida_id: int) -> None:
         shutil.copytree(cfg.RUTA_PROCESSED / "historial", s.historial, dirs_exist_ok=True)
 
         construir_indice(db, corrida_id, panel, carpeta / "indice.joblib")
+        if almacen().remoto:
+            progreso("guardado", 0.98, "Subiendo resultados a Supabase")
+            for nombre in [f"{r}.parquet" for r in RESULTADOS] + ["indice.joblib"]:
+                almacen().subir(clave_corrida(corrida_id, nombre))
+            almacen().subir_carpeta("historial")
         orden = panel[panel["comprar"] > 0]
         corrida.resumen = _resumen(panel, orden, r.datos_hasta)
         corrida.metricas = _metricas(r) | {"importancia": r.importancia.head(15).to_dict(orient="records")}
         corrida.datos_hasta = pd.Timestamp(r.datos_hasta).strftime("%Y-%m")
         corrida.estado, corrida.progreso, corrida.fase = "ok", 1.0, "listo"
         corrida.mensaje = "Corrida completa"
-        corrida.fin = ahora()
+        corrida.fin = corrida.actualizada = ahora()
+        anotar("[100%] Corrida completa")
         db.commit()
         shutil.rmtree(carpeta / "work", ignore_errors=True)
+        _retener(db, corrida_id)
         print("OK", flush=True)
     except Exception as e:
         traceback.print_exc()
@@ -166,6 +229,7 @@ def ejecutar(corrida_id: int) -> None:
         corrida.estado, corrida.fin = "error", ahora()
         corrida.error = f"{e.__class__.__name__}: {e}"
         corrida.mensaje = str(e)[:290]
+        corrida.log = ("\n".join(lineas) + f"\nERROR: {corrida.error}")[-MAX_LOG:]
         db.commit()
         sys.exit(1)
     finally:
@@ -173,4 +237,7 @@ def ejecutar(corrida_id: int) -> None:
 
 
 if __name__ == "__main__":
-    ejecutar(int(sys.argv[1]))
+    if len(sys.argv) >= 3 and sys.argv[1] == "--fallo":
+        marcar_fallo(int(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "La corrida falló")
+    else:
+        ejecutar(int(sys.argv[1]))

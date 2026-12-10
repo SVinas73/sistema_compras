@@ -1,10 +1,10 @@
 "use client";
 import Link from "next/link";
-import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Boxes } from "lucide-react";
 import { api, type Familia } from "@/lib/api";
 import { useSku } from "@/lib/navegacion";
+import { useSearchParams } from "next/navigation";
 import { mesCorto, mesLargo, num, usd } from "@/lib/format";
 import { Encabezado, Pagina } from "@/components/shell/encabezado";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -12,11 +12,10 @@ import { BadgeUrgencia } from "@/components/ui/badges";
 import { Cargando, Vacio } from "@/components/ui/vacio";
 import { Lineas } from "@/components/charts/lineas";
 
-export default function FamiliaPagina({ params }: { params: Promise<{ fam: string }> }) {
-  const { fam } = use(params);
-  const familia = decodeURIComponent(fam);
+export default function FamiliaPagina() {
+  const familia = useSearchParams().get("f") ?? "";
   const { abrir } = useSku();
-  const { data: f, isLoading, error } = useQuery({ queryKey: ["familia", familia], queryFn: () => api<Familia>(`/familias/${encodeURIComponent(familia)}`) });
+  const { data: f, isLoading, error } = useQuery({ queryKey: ["familia", familia], queryFn: () => api<Familia>(`/familias/${encodeURIComponent(familia)}`), enabled: !!familia });
 
   const volver = (
     <Link href="/herramientas" className="mb-3 inline-flex items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink">

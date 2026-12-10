@@ -6,8 +6,8 @@ import pandas as pd
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from .almacen import almacen, clave_corrida
 from .models import Corrida
-from .settings import get_settings
 
 URGENCIAS = {"CRITICO": "critico", "ALTO": "alto", "MEDIO": "medio", "BAJO": "bajo"}
 
@@ -44,8 +44,11 @@ def corrida_vigente(db: Session) -> Corrida:
 
 @lru_cache(maxsize=6)
 def _leer(corrida_id: int, nombre: str) -> pd.DataFrame:
-    f = get_settings().runs / str(corrida_id) / f"{nombre}.parquet"
-    return pd.read_parquet(f) if f.exists() else pd.DataFrame()
+    try:
+        f = almacen().asegurar(clave_corrida(corrida_id, f"{nombre}.parquet"))
+    except FileNotFoundError:
+        return pd.DataFrame()
+    return pd.read_parquet(f)
 
 
 def panel(corrida_id: int) -> pd.DataFrame:

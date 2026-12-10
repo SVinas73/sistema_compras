@@ -10,9 +10,9 @@ import hashlib
 import shutil
 import sys
 import time
-from pathlib import Path
 
 from .app import archivos as arch
+from .app.almacen import almacen, clave_archivo
 from .app.db import SessionLocal, crear_tablas
 from .app.models import Archivo, CompraHerramienta, Corrida, Usuario
 from .app.security import hash_password
@@ -49,17 +49,21 @@ def importar_repo(correr=True):
                         resumen=resumen, activo=True)
             db.add(a)
             db.flush()
-            destino = s.uploads / f"{a.id:05d}{p.suffix.lower()}"
+            clave = clave_archivo(a)
+            destino = almacen().ruta(clave)
+            destino.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(p, destino)
-            a.ruta = str(destino)
+            almacen().subir(clave)
+            a.ruta = clave
             if tipo == "compras_herramientas":
                 db.add_all([CompraHerramienta(archivo_id=a.id, **r)
                             for r in arch.leer_compras(destino).to_dict(orient="records")])
             print(f"  + {p.name} → {arch.ETIQUETAS[tipo]}")
         db.commit()
         hist = RAIZ_REPO / "data" / "processed" / "historial"
-        if hist.exists():
+        if hist.exists() and not almacen().listar("historial"):
             shutil.copytree(hist, s.historial, dirs_exist_ok=True)
+            almacen().subir_carpeta("historial")
         if correr:
             from .app.routers.corridas import lanzar
             c = lanzar(db, None)

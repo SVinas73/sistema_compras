@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .settings import get_settings
@@ -20,7 +20,8 @@ def _engine():
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
         return eng
-    return create_engine(url, pool_pre_ping=True)
+    # Postgres (p. ej. Supabase): pocas conexiones, que el plan gratis tiene un límite.
+    return create_engine(url, pool_pre_ping=True, pool_size=3, max_overflow=4, pool_recycle=300)
 
 
 engine = _engine()
@@ -35,6 +36,19 @@ def get_db():
         db.close()
 
 
+# Columnas agregadas después de la primera versión: se suman a bases ya creadas.
+_COLUMNAS_NUEVAS = {"corridas": {"log": "TEXT", "actualizada": "TIMESTAMP WITH TIME ZONE"}}
+
+
 def crear_tablas():
     from . import models  # noqa: F401  (registra los modelos)
     Base.metadata.create_all(engine)
+    insp = inspect(engine)
+    with engine.begin() as con:
+        for tabla, cols in _COLUMNAS_NUEVAS.items():
+            existentes = {c["name"] for c in insp.get_columns(tabla)}
+            for col, tipo in cols.items():
+                if col not in existentes:
+                    if engine.dialect.name == "sqlite":
+                        tipo = "DATETIME" if "TIMESTAMP" in tipo else tipo
+                    con.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {col} {tipo}"))

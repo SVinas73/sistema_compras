@@ -1,34 +1,17 @@
-# Levanta la app completa:  docker compose up -d --build
-# Después, la primera vez:  docker compose exec backend python -m backend.cli crear-admin --email vos@empresa.com
-# y entrar a http://localhost:3000
+# Levanta la app completa en tu máquina o en un servidor propio:
+#   docker compose up -d --build
+# y entrá a http://localhost:8000
+# El primer administrador sale de SC_ADMIN_EMAIL y SC_ADMIN_PASSWORD (.env).
 services:
-  backend:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
-    environment:
-      # Opcional: si no se define, se genera una y se guarda en el volumen.
-      SC_SECRET_KEY: ${SC_SECRET_KEY:-}
-      # "true" cuando la app se sirve por HTTPS.
-      SC_COOKIE_SECURE: ${SC_COOKIE_SECURE:-false}
-      # Opcional: activa el asistente.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      # Opcional: Postgres en lugar de SQLite, p. ej. postgresql+psycopg://usuario:clave@db/compras
-      SC_DATABASE_URL: ${SC_DATABASE_URL:-}
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - datos:/datos
-    restart: unless-stopped
-    # Sin puertos publicados: sólo el frontend habla con el backend.
-
-  web:
-    build:
-      context: web
-      args:
-        SC_API_URL: http://backend:8000
-    ports:
-      - "3000:3000"
-    depends_on:
-      - backend
     restart: unless-stopped
 
 volumes:

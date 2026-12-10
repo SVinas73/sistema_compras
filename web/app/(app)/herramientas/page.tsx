@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { ArrowDown, ArrowUp, Download, Upload, Wrench, ChevronRight } from "lucide-react";
+import { rutaFamilia } from "@/lib/navegacion";
 import { api, type Herramientas } from "@/lib/api";
 import { num, pct, usd } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -136,7 +137,7 @@ export default function HerramientasPagina() {
                     puntos={conHerr.map((f) => ({ id: f.familia, x: f.herr12 ?? 0, y: f.rep12, label: f.familia, detalle: f.maquina, destacado: f.a_comprar > 0 }))}
                     etiquetaX="Herramientas compradas"
                     etiquetaY="Repuestos vendidos"
-                    onClick={(id) => router.push(`/familias/${encodeURIComponent(id)}`)}
+                    onClick={(id) => router.push(rutaFamilia(id))}
                   />
                 </div>
               </Card>
@@ -172,7 +173,7 @@ export default function HerramientasPagina() {
               </thead>
               <tbody>
                 {filas.slice(0, 300).map((f) => (
-                  <tr key={f.familia} onClick={() => router.push(`/familias/${encodeURIComponent(f.familia)}`)} className="group cursor-pointer border-b border-border last:border-0 hover:bg-surface-2">
+                  <tr key={f.familia} onClick={() => router.push(rutaFamilia(f.familia))} className="group cursor-pointer border-b border-border last:border-0 hover:bg-surface-2">
                     <td className="max-w-[380px] px-5 py-2.5">
                       <div className="font-mono text-[12.5px] font-medium">{f.familia}</div>
                       <div className="truncate text-[11.5px] text-ink-3">{f.maquina}</div>

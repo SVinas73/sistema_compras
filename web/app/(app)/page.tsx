@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import { ArrowRight, Download, TriangleAlert, Upload, Database, ChevronRight, Target } from "lucide-react";
 import { api, type Tablero } from "@/lib/api";
-import { useSku } from "@/lib/navegacion";
+import { useSku, rutaFamilia } from "@/lib/navegacion";
 import { fechaHora, mesLargo, num, pct, usd } from "@/lib/format";
 import { URGENCIA } from "@/lib/urgencia";
 import { cn } from "@/lib/cn";
@@ -251,7 +251,7 @@ export default function TableroPagina() {
                 sub={`Las ${fams.length} máquinas con más inversión sugerida (${pct(usdTop / (k.inversion || 1), 0)} del total) · clic para ver sus repuestos`}
               />
               <div className="px-5 pb-5 pt-4">
-                <Treemap items={fams} alto={260} titulo="Inversión por máquina" onClick={(id) => router.push(`/familias/${encodeURIComponent(id)}`)} />
+                <Treemap items={fams} alto={260} titulo="Inversión por máquina" onClick={(id) => router.push(rutaFamilia(id))} />
               </div>
             </Card>
           </motion.div>

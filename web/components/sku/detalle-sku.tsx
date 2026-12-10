@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { api, type Articulo } from "@/lib/api";
 import { usePuedeEditar } from "@/lib/hooks";
-import { useSku } from "@/lib/navegacion";
+import { useSku, rutaFamilia } from "@/lib/navegacion";
 import { useAjustar } from "@/lib/orden";
 import { mesCorto, mesLargo, num, pct, usd } from "@/lib/format";
 import { CLASE_DESC } from "@/lib/urgencia";
@@ -289,7 +289,7 @@ export function ContenidoSku({ a }: { a: Articulo }) {
               </li>
             ))}
           </ul>
-          <Link href={`/familias/${encodeURIComponent(a.familia)}`} className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+          <Link href={rutaFamilia(a.familia)} className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
             Ver toda la máquina <ChevronRight className="size-3.5" />
           </Link>
         </Seccion>
@@ -379,7 +379,7 @@ export function PanelSku() {
               <BadgeClase clase={a.clase} />
               {a.tamano && <Pill>{a.tamano}</Pill>}
               {a.maquina && (
-                <Link href={`/familias/${encodeURIComponent(a.familia)}`} className="truncate text-[12px] text-ink-3 hover:text-ink hover:underline">
+                <Link href={rutaFamilia(a.familia)} className="truncate text-[12px] text-ink-3 hover:text-ink hover:underline">
                   {a.maquina}
                 </Link>
               )}

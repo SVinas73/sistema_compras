@@ -1,9 +1,15 @@
-"""API del sistema de compras. `uvicorn backend.app.main:app`"""
+"""API del sistema de compras. `uvicorn backend.app.main:app`
+
+Si existe la web compilada (web/out, o SC_WEB_DIR), también la sirve: así
+web y API son un solo servicio en el mismo dominio.
+"""
+import os
 import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .db import crear_tablas
 from .routers import archivos, articulos, auth, corridas, modelo, orden, tablero, usuarios
@@ -11,9 +17,30 @@ from .settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
 
+def _admin_inicial():
+    """Con SC_ADMIN_EMAIL y SC_ADMIN_PASSWORD, crea el primer administrador si no hay usuarios."""
+    from .db import SessionLocal
+    from .models import Usuario
+    from .security import hash_password
+    from .settings import get_settings
+    s = get_settings()
+    if not (s.admin_email and s.admin_password):
+        return
+    with SessionLocal() as db:
+        if db.query(Usuario).count() == 0:
+            if len(s.admin_password) < 8:
+                print("SC_ADMIN_PASSWORD debe tener al menos 8 caracteres: no se creó el administrador")
+                return
+            db.add(Usuario(email=s.admin_email, nombre=s.admin_email.split("@")[0], rol="admin",
+                           password_hash=hash_password(s.admin_password)))
+            db.commit()
+            print(f"Administrador inicial creado: {s.admin_email}")
+
+
 @asynccontextmanager
 async def _vida(_app):
     crear_tablas()
+    _admin_inicial()
     yield
 
 
@@ -26,8 +53,15 @@ async def _cabeceras(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "same-origin"
-    if request.url.path.startswith("/api/") and request.method == "GET":
-        resp.headers.setdefault("Cache-Control", "no-store")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    ruta = request.url.path
+    if ruta.startswith("/api/"):
+        if request.method == "GET":
+            resp.headers.setdefault("Cache-Control", "no-store")
+    elif ruta.startswith("/_next/static/"):
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"   # nombres con hash
+    else:
+        resp.headers["Cache-Control"] = "no-cache"
     return resp
 
 
@@ -52,3 +86,9 @@ except ImportError:
 @app.get("/api/salud")
 def salud():
     return {"ok": True}
+
+
+# La web compilada va al final: todo lo que no es /api/* son páginas.
+_WEB = os.getenv("SC_WEB_DIR") or str(RAIZ_REPO / "web" / "out")
+if os.path.isdir(_WEB):
+    app.mount("/", StaticFiles(directory=_WEB, html=True), name="web")

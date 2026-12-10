@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { Boxes, CornerDownLeft, Download, LogOut, Moon, Package, Search, Upload, Users } from "lucide-react";
 import { api, type ResultadoBusqueda } from "@/lib/api";
 import { useDebounce, useYo } from "@/lib/hooks";
-import { useSku } from "@/lib/navegacion";
+import { useSku, rutaFamilia } from "@/lib/navegacion";
 import { cambiarTema } from "@/lib/tema";
 import { num } from "@/lib/format";
 import { BadgeUrgencia } from "@/components/ui/badges";
@@ -119,7 +119,7 @@ export function Comandos({ abierto, setAbierto }: { abierto: boolean; setAbierto
                 {qd.length >= 2 && familias.length > 0 && (
                   <Command.Group heading="Máquinas" className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:text-[11.5px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-ink-3">
                     {familias.map((r) => (
-                      <Item key={r.ref} valor={`fam-${r.ref}`} onSelect={() => ir(() => router.push(`/familias/${encodeURIComponent(r.ref)}`))}>
+                      <Item key={r.ref} valor={`fam-${r.ref}`} onSelect={() => ir(() => router.push(rutaFamilia(r.ref)))}>
                         <Boxes className="size-4 shrink-0 text-ink-3" />
                         <span className="font-mono text-[12.5px] text-ink">{r.ref}</span>
                         <span className="truncate text-ink-3">{r.nom}</span>

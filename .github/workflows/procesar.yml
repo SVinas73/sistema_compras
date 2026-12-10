@@ -1,0 +1,55 @@
+name: Procesar corrida
+
+# Lo dispara la app al tocar «Procesar» (pantalla Datos), con el número de corrida.
+# Entrena el modelo con las planillas activas (guardadas en Supabase) y deja los
+# resultados en Supabase. La app sigue el avance desde la base de datos.
+#
+# Secrets necesarios (Settings → Secrets and variables → Actions):
+#   SC_DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_KEY
+on:
+  workflow_dispatch:
+    inputs:
+      corrida_id:
+        description: "Número de corrida (lo completa la app)"
+        required: true
+        type: string
+
+# Una corrida por vez
+concurrency:
+  group: procesar
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  procesar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SC_DATABASE_URL: ${{ secrets.SC_DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      SC_DATA_DIR: /tmp/sc-datos
+      CORRIDA_ID: ${{ inputs.corrida_id }}
+      SC_DONDE_CORRE: "GitHub Actions · ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            backend/requirements.txt
+
+      - name: Instalar dependencias
+        run: pip install -r backend/requirements.txt
+
+      - name: Entrenar y generar la orden
+        run: python -u -m backend.app.worker "$CORRIDA_ID"
+
+      - name: Avisar a la app si algo falló
+        if: failure() || cancelled()
+        run: python -m backend.app.worker --fallo "$CORRIDA_ID" "Falló la ejecución en GitHub Actions. Detalle: $SC_DONDE_CORRE"
