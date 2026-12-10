@@ -105,3 +105,15 @@ class Evento(Base):
     accion: Mapped[str] = mapped_column(String(60))
     detalle: Mapped[dict] = mapped_column(JSON, default=dict)
     fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, index=True)
+
+
+class Conversacion(Base):
+    """Conversación con el asistente. `mensajes` es el historial EXACTO que se
+    envía a la API (solo se agrega al final: nunca se reescribe)."""
+    __tablename__ = "conversaciones"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), index=True)
+    titulo: Mapped[str] = mapped_column(String(200), default="Nueva conversación")
+    mensajes: Mapped[list] = mapped_column(JSON, default=list)
+    creada: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora)
+    actualizada: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, onupdate=ahora)

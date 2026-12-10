@@ -164,3 +164,33 @@ def test_admin_gestiona_usuarios(cliente):
                                          "password": "segura123"}).status_code == 409
     yo = c.get("/api/auth/me").json()
     assert c.patch(f"/api/usuarios/{yo['id']}", json={"activo": False}).status_code == 400
+
+
+def test_asistente_sin_api_key(cliente):
+    c = _login(TestClient(app), "admin@t.uy")
+    assert c.get("/api/asistente/estado").json()["disponible"] is False
+    assert c.post("/api/asistente/mensaje", json={"texto": "hola"}).status_code == 503
+
+
+def test_herramientas_asistente_validan_y_responden(cliente):
+    from backend.app import herramientas_ia as H
+    from backend.app.db import SessionLocal
+    from backend.app.models import Corrida
+    with pytest.raises(H.EntradaInvalida):
+        H.validar("detalle_articulo", {"codigo": 5})
+    with pytest.raises(H.EntradaInvalida):
+        H.validar("resumen_orden", {"urgencia": "altísima"})
+    with SessionLocal() as db:
+        corr = db.query(Corrida).first()
+        r = H.ejecutar(db, corr, "detalle_articulo", {"codigo": "ge5-sp-1"})
+        assert r["codigo"] == "GE5-SP-1" and r["calculo_paso_a_paso"][-1]["valor"] == 10
+        assert "error" in H.ejecutar(db, corr, "detalle_articulo", {"codigo": "INVENTADO-1"})
+
+
+def test_historial_tras_fallback_descarta_razonamiento_previo():
+    from backend.app.routers.asistente import _contenido_para_historial
+    bloques = [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "parcial"},
+               {"type": "tool_use", "id": "a"}, {"type": "fallback"}, {"type": "thinking", "thinking": ""},
+               {"type": "text", "text": "final"}]
+    out = _contenido_para_historial(bloques)
+    assert [b["type"] for b in out] == ["text", "fallback", "thinking", "text"]
