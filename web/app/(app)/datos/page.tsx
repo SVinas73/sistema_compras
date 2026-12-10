@@ -1,0 +1,518 @@
+"use client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import {
+  Check,
+  CircleAlert,
+  Download,
+  FileSpreadsheet,
+  Loader2,
+  Play,
+  Trash2,
+  UploadCloud,
+  CircleCheck,
+  CircleX,
+  ChevronRight,
+  History,
+} from "lucide-react";
+import { api, ApiError, type ArchivoInfo, type Archivos, type CorridaResumen } from "@/lib/api";
+import { usePuedeEditar } from "@/lib/hooks";
+import { bytes, duracion, fechaHora, haceCuanto, mesCorto, num, pct, usd, cuenta } from "@/lib/format";
+import { cn } from "@/lib/cn";
+import { Encabezado, Pagina } from "@/components/shell/encabezado";
+import { Boton } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Pill } from "@/components/ui/badges";
+import { Dialogo } from "@/components/ui/dialogo";
+
+const FASES = [
+  { id: "preparacion", label: "Preparar archivos", desde: 0 },
+  { id: "ingesta", label: "Leer planillas", desde: 0.02 },
+  { id: "features", label: "Calcular señales", desde: 0.15 },
+  { id: "backtest", label: "Medir precisión", desde: 0.35 },
+  { id: "modelado", label: "Entrenar modelos", desde: 0.65 },
+  { id: "orden", label: "Calcular la orden", desde: 0.85 },
+  { id: "aprendizaje", label: "Evaluar órdenes previas", desde: 0.95 },
+  { id: "guardado", label: "Guardar e indexar", desde: 0.97 },
+];
+
+const DESCRIPCION: Record<string, string> = {
+  ventas: "Planilla del ERP con columnas AM aaaamm: ventas por mes, stock, en camino y pendientes.",
+  maestro: "Códigos y descripciones de las máquinas (hoja «Grilla»).",
+  historico: "Ventas anteriores de EDINTOR para extender la historia.",
+  taller: "Pedidos de repuestos del taller (señal temprana de demanda).",
+  compras_herramientas: "Herramientas compradas por mes. Sólo de contexto.",
+};
+
+interface Subida {
+  id: string;
+  nombre: string;
+  progreso: number;
+  estado: "subiendo" | "ok" | "error";
+  mensaje?: string;
+}
+
+function subirArchivo(file: File, onProgreso: (p: number) => void): Promise<ArchivoInfo> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const fd = new FormData();
+    fd.append("file", file);
+    xhr.open("POST", "/api/archivos");
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgreso(e.loaded / e.total);
+    xhr.onload = () => {
+      let cuerpo: { detail?: string } & Partial<ArchivoInfo> = {};
+      try {
+        cuerpo = JSON.parse(xhr.responseText);
+      } catch {
+        /* sin JSON */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(cuerpo as ArchivoInfo);
+      else reject(new ApiError(xhr.status, typeof cuerpo.detail === "string" ? cuerpo.detail : `Error ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new ApiError(0, "Se cortó la conexión"));
+    xhr.send(fd);
+  });
+}
+
+function ZonaCarga({ puede }: { puede: boolean }) {
+  const qc = useQueryClient();
+  const [arrastrando, setArrastrando] = useState(false);
+  const [subidas, setSubidas] = useState<Subida[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const contador = useRef(0);
+
+  async function procesar(files: FileList | File[]) {
+    for (const file of Array.from(files)) {
+      const id = `${Date.now()}-${file.name}`;
+      setSubidas((s): Subida[] => [{ id, nombre: file.name, progreso: 0, estado: "subiendo" as const }, ...s].slice(0, 6));
+      try {
+        const a = await subirArchivo(file, (p) => setSubidas((s) => s.map((x) => (x.id === id ? { ...x, progreso: p } : x))));
+        const r = a.resumen ?? {};
+        const rango = r.desde && r.hasta ? ` · ${mesCorto(String(r.desde))} → ${mesCorto(String(r.hasta))}` : "";
+        setSubidas((s) => s.map((x) => (x.id === id ? { ...x, progreso: 1, estado: "ok", mensaje: `${a.etiqueta}${rango}` } : x)));
+        toast.success(`Detectado: ${a.etiqueta}`, { description: `${file.name}${rango}` });
+        (r.avisos ?? []).forEach((av) => toast.warning(av));
+      } catch (e) {
+        const msg = e instanceof ApiError ? e.message : "No se pudo subir";
+        setSubidas((s) => s.map((x) => (x.id === id ? { ...x, estado: "error", mensaje: msg } : x)));
+        toast.error(msg, { description: file.name });
+      }
+    }
+    qc.invalidateQueries({ queryKey: ["archivos"] });
+  }
+
+  return (
+    <div>
+      <div
+        onDragEnter={(e) => {
+          e.preventDefault();
+          contador.current++;
+          setArrastrando(true);
+        }}
+        onDragOver={(e) => e.preventDefault()}
+        onDragLeave={() => {
+          contador.current--;
+          if (contador.current <= 0) setArrastrando(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          contador.current = 0;
+          setArrastrando(false);
+          if (puede && e.dataTransfer.files.length) procesar(e.dataTransfer.files);
+        }}
+        onClick={() => puede && input.current?.click()}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => e.key === "Enter" && puede && input.current?.click()}
+        className={cn(
+          "relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed px-6 py-10 text-center transition-all duration-200",
+          arrastrando ? "scale-[1.01] border-accent bg-accent-wash" : "border-border-strong bg-surface-2 hover:border-accent/60 hover:bg-surface",
+          !puede && "pointer-events-none opacity-60",
+        )}
+      >
+        <motion.div animate={{ y: arrastrando ? -4 : 0, scale: arrastrando ? 1.08 : 1 }} className="mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-surface text-accent shadow-card">
+          <UploadCloud className="size-5" />
+        </motion.div>
+        <p className="text-[14px] font-medium">{arrastrando ? "Soltá para subir" : "Arrastrá las planillas o hacé clic"}</p>
+        <p className="mt-1 text-[12.5px] text-ink-3">.xls, .xlsx o .csv · se detecta solo qué es cada archivo</p>
+        <input ref={input} type="file" multiple accept=".xls,.xlsx,.csv" className="hidden" onChange={(e) => e.target.files && procesar(e.target.files)} />
+      </div>
+      <AnimatePresence initial={false}>
+        {subidas.map((s) => (
+          <motion.div key={s.id} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+            <div className="mt-2 flex items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+              {s.estado === "subiendo" ? (
+                <Loader2 className="size-4 animate-spin text-accent" />
+              ) : s.estado === "ok" ? (
+                <CircleCheck className="size-4 text-good" />
+              ) : (
+                <CircleX className="size-4 text-critical" />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[12.5px] font-medium">{s.nombre}</div>
+                {s.mensaje && <div className={cn("truncate text-[11.5px]", s.estado === "error" ? "text-critical" : "text-ink-3")}>{s.mensaje}</div>}
+              </div>
+              {s.estado === "subiendo" && (
+                <div className="h-1 w-24 overflow-hidden rounded-full bg-surface-3">
+                  <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${Math.max(4, s.progreso * 100)}%` }} />
+                </div>
+              )}
+            </div>
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function Interruptor({ activo, onChange, deshabilitado }: { activo: boolean; onChange: (v: boolean) => void; deshabilitado?: boolean }) {
+  return (
+    <button
+      role="switch"
+      aria-checked={activo}
+      disabled={deshabilitado}
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange(!activo);
+      }}
+      className={cn("relative h-[18px] w-8 shrink-0 rounded-full transition-colors disabled:opacity-50", activo ? "bg-accent" : "bg-border-strong")}
+    >
+      <motion.span layout transition={{ type: "spring", stiffness: 700, damping: 40 }} className={cn("absolute top-[2px] size-[14px] rounded-full bg-white shadow-sm", activo ? "right-[2px]" : "left-[2px]")} />
+    </button>
+  );
+}
+
+function Corriendo({ c }: { c: CorridaResumen }) {
+  const [ahora, setAhora] = useState(Date.now());
+  const inicioFase = useRef<{ fase: string; t: number }>({ fase: c.fase, t: Date.now() });
+  const log = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    const t = setInterval(() => setAhora(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  if (inicioFase.current.fase !== c.fase) inicioFase.current = { fase: c.fase, t: Date.now() };
+  useEffect(() => {
+    log.current?.scrollTo({ top: log.current.scrollHeight });
+  }, [c.log]);
+
+  const i = Math.max(0, FASES.findIndex((f) => f.id === c.fase));
+  const desde = FASES[i]?.desde ?? 0;
+  const hasta = FASES[i + 1]?.desde ?? 1;
+  const dt = (ahora - inicioFase.current.t) / 1000;
+  // interpolación suave dentro de la fase (la fase real llega del servidor)
+  const mostrado = Math.max(c.progreso, desde + (hasta - desde) * (1 - Math.exp(-dt / 28)) * 0.92);
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="mb-2 flex items-baseline justify-between">
+          <span className="text-[13px] font-medium">{c.mensaje ?? "En cola"}</span>
+          <span className="tnum text-[12.5px] text-ink-3">{Math.round(mostrado * 100)}%</span>
+        </div>
+        <div className="relative h-1.5 overflow-hidden rounded-full bg-surface-3">
+          <div className="absolute inset-y-0 left-0 rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${mostrado * 100}%` }} />
+          <div className="absolute inset-y-0 left-0 w-1/3 animate-[barrido_1.6s_ease-in-out_infinite] bg-gradient-to-r from-transparent via-white/30 to-transparent" />
+        </div>
+      </div>
+      <ol className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+        {FASES.map((f, j) => {
+          const hecho = j < i;
+          const actual = j === i;
+          return (
+            <li key={f.id} className={cn("flex items-center gap-2 text-[12.5px]", hecho ? "text-ink-2" : actual ? "font-medium text-ink" : "text-ink-3")}>
+              <span
+                className={cn(
+                  "flex size-[18px] shrink-0 items-center justify-center rounded-full border text-[10px]",
+                  hecho ? "border-good bg-good text-white" : actual ? "border-accent text-accent" : "border-border-strong",
+                )}
+              >
+                {hecho ? <Check className="size-3" strokeWidth={3} /> : actual ? <Loader2 className="size-3 animate-spin" /> : j + 1}
+              </span>
+              {f.label}
+            </li>
+          );
+        })}
+      </ol>
+      {c.log && (
+        <pre ref={log} className="max-h-48 overflow-auto rounded-lg border border-border bg-bg p-3 font-mono text-[11.5px] leading-relaxed text-ink-2">
+          {c.log.split("\n").slice(-60).join("\n")}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+export default function DatosPagina() {
+  const qc = useQueryClient();
+  const puede = usePuedeEditar();
+  const [borrar, setBorrar] = useState<ArchivoInfo | null>(null);
+  const [verCorrida, setVerCorrida] = useState<number | null>(null);
+  const { data: a } = useQuery({ queryKey: ["archivos"], queryFn: () => api<Archivos>("/archivos") });
+  const { data: corridas } = useQuery({
+    queryKey: ["corridas"],
+    queryFn: () => api<CorridaResumen[]>("/corridas"),
+    refetchInterval: (q) => (q.state.data?.some((c) => c.estado === "corriendo" || c.estado === "pendiente") ? 1500 : 15000),
+  });
+  const enCurso = corridas?.find((c) => c.estado === "corriendo" || c.estado === "pendiente");
+  const { data: detalle } = useQuery({
+    queryKey: ["corrida", enCurso?.id ?? verCorrida],
+    queryFn: () => api<CorridaResumen>(`/corridas/${enCurso?.id ?? verCorrida}`),
+    enabled: !!(enCurso || verCorrida),
+    refetchInterval: enCurso ? 1200 : false,
+  });
+
+  const previo = useRef<number | null>(null);
+  useEffect(() => {
+    // al terminar una corrida, refrescar todo lo que depende de ella
+    if (previo.current && !enCurso) {
+      const fin = corridas?.find((c) => c.id === previo.current);
+      if (fin?.estado === "ok") {
+        toast.success("Corrida lista", { description: `${num(Number(fin.resumen?.skus_a_comprar ?? 0))} repuestos a comprar · ${usd(Number(fin.resumen?.inversion_usd ?? 0))}` });
+        qc.invalidateQueries();
+      } else if (fin?.estado === "error") toast.error("La corrida falló", { description: fin.error ?? undefined });
+    }
+    previo.current = enCurso?.id ?? null;
+  }, [enCurso, corridas, qc]);
+
+  const lanzar = useMutation({
+    mutationFn: () => api<CorridaResumen>("/corridas", { method: "POST" }),
+    onSuccess: () => {
+      toast("Procesando…", { description: "Tarda un par de minutos. Podés seguir usando el sistema." });
+      qc.invalidateQueries({ queryKey: ["corridas"] });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo iniciar"),
+  });
+  const activar = useMutation({
+    mutationFn: ({ id, activo }: { id: number; activo: boolean }) => api(`/archivos/${id}`, { method: "PATCH", json: { activo } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["archivos"] }),
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo cambiar"),
+  });
+  const eliminar = useMutation({
+    mutationFn: (id: number) => api(`/archivos/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      toast.success("Archivo eliminado");
+      setBorrar(null);
+      qc.invalidateQueries({ queryKey: ["archivos"] });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo eliminar"),
+  });
+
+  const hayVentas = (a?.tipos.find((t) => t.tipo === "ventas")?.activos ?? 0) > 0;
+
+  return (
+    <Pagina>
+      <Encabezado titulo="Datos" sub="Subí las planillas, revisá qué está activo y procesá. Cada corrida guarda los archivos que usó." />
+      <div className="grid grid-cols-1 gap-4 px-8 xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="space-y-4">
+          <Card className="p-5">
+            <ZonaCarga puede={puede} />
+          </Card>
+
+          {/* estado por tipo */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
+            {(a?.tipos ?? []).map((t) => {
+              const activos = (a?.archivos ?? []).filter((x) => x.tipo === t.tipo && x.activo);
+              const desde = activos.map((x) => x.resumen?.desde).filter(Boolean).sort()[0] as string | undefined;
+              const hasta = activos.map((x) => x.resumen?.hasta).filter(Boolean).sort().at(-1) as string | undefined;
+              return (
+                <div key={t.tipo} className={cn("card p-4", t.obligatorio && !t.activos && "border-warning/50")}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className={cn("flex size-7 items-center justify-center rounded-lg border", t.activos ? "border-good/30 bg-good-wash text-good" : "border-border bg-surface-2 text-ink-3")}>
+                        {t.activos ? <Check className="size-3.5" strokeWidth={2.5} /> : <FileSpreadsheet className="size-3.5" />}
+                      </span>
+                      <span className="text-[13px] font-semibold">{t.etiqueta}</span>
+                    </div>
+                    {t.obligatorio ? <Pill tono={t.activos ? "neutro" : "aviso"}>Obligatorio</Pill> : <Pill>Opcional</Pill>}
+                  </div>
+                  <p className="mt-2 text-[12px] leading-snug text-ink-3">{DESCRIPCION[t.tipo]}</p>
+                  <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-[12px]">
+                    <span className="text-ink-2">{t.activos ? `${t.activos} activo${t.activos > 1 ? "s" : ""}` : "Sin cargar"}</span>
+                    {desde && hasta && (
+                      <span className="tnum text-ink-3">
+                        {mesCorto(desde)} → <span className="font-medium text-ink">{mesCorto(hasta)}</span>
+                      </span>
+                    )}
+                    {t.tipo === "compras_herramientas" && (
+                      <a href="/api/archivos/plantilla/compras_herramientas" className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+                        <Download className="size-3" /> Plantilla
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <Card>
+            <CardHeader titulo="Archivos cargados" sub="Desactivá un archivo para que la próxima corrida no lo use, sin borrarlo." />
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead>
+                  <tr className="border-y border-border bg-surface-2 text-left text-[11.5px] text-ink-3">
+                    <th className="px-5 py-2 font-medium">Archivo</th>
+                    <th className="px-3 py-2 font-medium">Tipo</th>
+                    <th className="px-3 py-2 font-medium">Período</th>
+                    <th className="px-3 py-2 font-medium">Subido</th>
+                    <th className="px-3 py-2 pr-5 font-medium">Activo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(a?.archivos ?? []).map((x) => (
+                    <tr key={x.id} className={cn("border-b border-border last:border-0", !x.activo && "text-ink-3")}>
+                      <td className="max-w-[260px] px-5 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <FileSpreadsheet className={cn("size-4 shrink-0", x.activo ? "text-good" : "text-ink-3")} />
+                          <span className="truncate font-medium">{x.nombre}</span>
+                        </div>
+                        <div className="tnum pl-6 text-[11.5px] text-ink-3">
+                          {bytes(x.bytes)}
+                          {x.resumen?.filas != null && ` · ${cuenta(Number(x.resumen.filas), "fila")}`}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-ink-2">{x.etiqueta}</td>
+                      <td className="tnum whitespace-nowrap px-3 py-2.5 text-ink-2">{x.resumen?.desde && x.resumen?.hasta ? `${mesCorto(String(x.resumen.desde))} → ${mesCorto(String(x.resumen.hasta))}` : "—"}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-ink-2">
+                        <div>{haceCuanto(x.subido)}</div>
+                        <div className="text-[11.5px] text-ink-3">{x.subido_por ?? "importado"}</div>
+                      </td>
+                      <td className="px-3 py-2.5 pr-5">
+                        <div className="flex items-center gap-2">
+                          <Interruptor activo={x.activo} deshabilitado={!puede} onChange={(v) => activar.mutate({ id: x.id, activo: v })} />
+                          {puede && (
+                            <button onClick={() => setBorrar(x)} className="rounded-md p-1.5 text-ink-3 hover:bg-critical-wash hover:text-critical" aria-label={`Eliminar ${x.nombre}`}>
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+
+        {/* columna derecha: procesar + historial */}
+        <div className="space-y-4">
+          <Card className="overflow-hidden">
+            <div className="p-5">
+              <h3 className="text-[13.5px] font-semibold">Procesar</h3>
+              <p className="mt-0.5 text-[12.5px] text-ink-3">Recalcula pronósticos, precisión y la orden con los archivos activos. Las decisiones ya tomadas quedan en la corrida anterior.</p>
+              <div className="mt-4">
+                {enCurso ? (
+                  <Corriendo c={detalle && detalle.id === enCurso.id ? detalle : enCurso} />
+                ) : (
+                  <>
+                    {a?.cambios_sin_procesar && (
+                      <div className="mb-3 flex items-start gap-2 rounded-lg border border-accent/30 bg-accent-wash px-3 py-2 text-[12.5px]">
+                        <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-accent" />
+                        Hay cambios en los archivos que la orden actual no incluye.
+                      </div>
+                    )}
+                    {!hayVentas && (
+                      <div className="mb-3 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning-wash px-3 py-2 text-[12.5px]">
+                        <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
+                        Falta la planilla de ventas y stock.
+                      </div>
+                    )}
+                    <Boton variante="primario" tamano="lg" className="w-full" icono={<Play className="size-4" />} disabled={!puede || !hayVentas} cargando={lanzar.isPending} onClick={() => lanzar.mutate()}>
+                      Procesar ahora
+                    </Boton>
+                  </>
+                )}
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader titulo="Historial de corridas" sub="La última correcta es la vigente" />
+            <ul className="mt-3 divide-y divide-border border-t border-border">
+              {(corridas ?? []).slice(0, 12).map((c, idx) => {
+                const vigente = c.estado === "ok" && corridas?.findIndex((x) => x.estado === "ok") === idx;
+                return (
+                  <li key={c.id}>
+                    <button onClick={() => setVerCorrida(c.id)} className="group flex w-full items-center gap-3 px-5 py-2.5 text-left hover:bg-surface-2">
+                      <span className="flex size-6 items-center justify-center">
+                        {c.estado === "ok" ? (
+                          <CircleCheck className="size-4 text-good" />
+                        ) : c.estado === "error" ? (
+                          <CircleX className="size-4 text-critical" />
+                        ) : (
+                          <Loader2 className="size-4 animate-spin text-accent" />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 text-[12.5px] font-medium">
+                          Corrida #{c.id}
+                          {vigente && <Pill tono="acento">Vigente</Pill>}
+                        </span>
+                        <span className="block truncate text-[11.5px] text-ink-3">
+                          {fechaHora(c.creada)} · {c.iniciada_por ?? "importación"}
+                          {c.estado === "ok" && ` · ${duracion(c.inicio, c.fin)}`}
+                        </span>
+                      </span>
+                      {c.estado === "ok" && c.resumen && (
+                        <span className="text-right">
+                          <span className="tnum block text-[12.5px] font-medium">{usd(Number(c.resumen.inversion_usd))}</span>
+                          <span className="tnum block text-[11.5px] text-ink-3">{c.precision != null ? `WAPE ${pct(c.precision, 1)}` : ""}</span>
+                        </span>
+                      )}
+                      <ChevronRight className="size-3.5 text-ink-3 opacity-0 group-hover:opacity-100" />
+                    </button>
+                  </li>
+                );
+              })}
+              {!corridas?.length && (
+                <li className="flex items-center gap-2 px-5 py-6 text-[12.5px] text-ink-3">
+                  <History className="size-4" /> Todavía no se procesó nada.
+                </li>
+              )}
+            </ul>
+          </Card>
+        </div>
+      </div>
+
+      <Dialogo
+        abierto={!!borrar}
+        onCerrar={() => setBorrar(null)}
+        titulo="¿Eliminar el archivo?"
+        descripcion={borrar ? `«${borrar.nombre}» se borra del servidor. Las corridas pasadas no cambian.` : ""}
+        pie={
+          <>
+            <Boton variante="fantasma" onClick={() => setBorrar(null)}>
+              Cancelar
+            </Boton>
+            <Boton variante="peligro" icono={<Trash2 className="size-3.5" />} cargando={eliminar.isPending} onClick={() => borrar && eliminar.mutate(borrar.id)}>
+              Eliminar
+            </Boton>
+          </>
+        }
+      />
+
+      <Dialogo abierto={!!verCorrida && !enCurso} onCerrar={() => setVerCorrida(null)} titulo={`Corrida #${verCorrida ?? ""}`} descripcion={detalle ? `${fechaHora(detalle.creada)} · ${detalle.estado === "ok" ? "correcta" : detalle.estado}` : ""} ancho={640}>
+        {detalle && detalle.id === verCorrida && (
+          <div className="space-y-3">
+            {detalle.error && <p className="rounded-lg border border-critical/25 bg-critical-wash px-3 py-2 text-[12.5px]">{detalle.error}</p>}
+            {detalle.archivos && (
+              <div>
+                <div className="mb-1.5 text-[12px] font-medium text-ink-2">Archivos usados</div>
+                <ul className="space-y-1 text-[12.5px]">
+                  {detalle.archivos.map((f) => (
+                    <li key={f.id} className="flex items-center gap-2">
+                      <FileSpreadsheet className="size-3.5 text-ink-3" /> {f.nombre} <span className="text-ink-3">· {f.tipo}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {detalle.log && <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-bg p-3 font-mono text-[11px] leading-relaxed text-ink-2">{detalle.log}</pre>}
+          </div>
+        )}
+      </Dialogo>
+    </Pagina>
+  );
+}

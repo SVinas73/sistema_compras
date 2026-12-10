@@ -55,12 +55,29 @@ def tablero(db: Session = Depends(get_db), _=Depends(usuario_actual)):
     clase = vivos.groupby("clase_abc").agg(skus=("cantidad", "size"), usd=("inversion_final", "sum"))
     fam = (vivos.groupby("familia").agg(usd=("inversion_final", "sum"), skus=("cantidad", "size"),
                                          maquina=("maquina", "first"))
-           .sort_values("usd", ascending=False).head(8))
+           .sort_values("usd", ascending=False))
+    otras = float(fam["usd"].iloc[40:].sum()) if len(fam) > 40 else 0.0
+    n_otras = int(len(fam) - 40) if len(fam) > 40 else 0
+    fam = fam.head(40)
+    # Cruce urgencia × clase ABC (SKUs e inversión) para el mapa de calor
+    cruce = (vivos.groupby(["urg", "clase_abc"]).agg(skus=("cantidad", "size"), usd=("inversion_final", "sum"))
+             .reset_index())
+    matriz = [{"urgencia": r.urg, "clase": r.clase_abc, "skus": int(r.skus), "usd": float(r.usd)}
+              for r in cruce.itertuples()]
     # Distribución de cobertura del catálogo (alcance en meses) para el histograma
     alc = panel["alcance_meses"].replace([np.inf, -np.inf], np.nan).dropna().clip(-1, 24)
     bins = list(range(-1, 25))
     hist, _ = np.histogram(alc, bins=bins)
     decisiones = ped["estado"].value_counts().to_dict()
+    # Lo más urgente que todavía no se decidió
+    orden_urg = {"critico": 0, "alto": 1, "medio": 2, "bajo": 3}
+    top = ped[ped["estado"] == "pendiente"].assign(_o=lambda d: d["urg"].map(orden_urg)) \
+        .sort_values(["_o", "ventas_ult_3m"], ascending=[True, False]).head(8)
+    urgentes = [{"cod": r.cod_articulo, "nom": r.nom_articulo, "maquina": R.limpiar(r.maquina), "urgencia": r.urg,
+                 "cantidad": int(r.cantidad), "inversion": float(r.inversion_final), "stock": float(r.stock_fisico),
+                 "ventas_3m": float(r.ventas_ult_3m),
+                 "alcance": None if pd.isna(r.alcance_meses) or np.isinf(r.alcance_meses) else float(r.alcance_meses)}
+                for r in top.itertuples()]
     hay_compras = db.query(func.count(CompraHerramienta.id)).scalar() > 0
     return {
         "vacio": False, "corrida_id": c.id, "corrida_fin": c.fin.isoformat() if c.fin else None,
@@ -78,7 +95,10 @@ def tablero(db: Session = Depends(get_db), _=Depends(usuario_actual)):
         "clases": [{"clase": k, "skus": int(r.skus), "usd": float(r.usd)} for k, r in clase.iterrows()],
         "familias": [{"familia": k, "maquina": R.limpiar(r.maquina), "usd": float(r.usd), "skus": int(r.skus)}
                      for k, r in fam.iterrows()],
+        "familias_otras": {"usd": otras, "familias": n_otras},
+        "matriz": matriz,
         "alcance": [{"desde": b, "skus": int(n)} for b, n in zip(bins[:-1], hist)],
+        "urgentes": urgentes,
         "decisiones": {k: int(decisiones.get(k, 0)) for k in ("pendiente", "aprobado", "descartado")},
         "hay_compras_herramientas": hay_compras,
     }

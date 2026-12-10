@@ -11,7 +11,7 @@ class Settings:
     def __init__(self) -> None:
         self.data_dir = Path(os.getenv("SC_DATA_DIR", RAIZ_REPO / "storage")).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.database_url = os.getenv("SC_DATABASE_URL", f"sqlite:///{self.data_dir / 'app.db'}")
+        self.database_url = os.getenv("SC_DATABASE_URL") or f"sqlite:///{self.data_dir / 'app.db'}"
         self.cookie_secure = os.getenv("SC_COOKIE_SECURE", "false").lower() == "true"
         self.sesion_horas = int(os.getenv("SC_SESION_HORAS", "168"))
         self.anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")

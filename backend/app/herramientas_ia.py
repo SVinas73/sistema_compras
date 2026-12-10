@@ -137,7 +137,15 @@ def ejecutar(db: Session, corrida: Corrida, nombre: str, args: dict) -> dict:
     p = R.panel(corrida.id)
     if nombre == "buscar_articulos":
         idx = indice_de(corrida.id)
-        res = idx.buscar(args["consulta"], k=args.get("limite", 10), coleccion=args.get("tipo")) if idx else pd.DataFrame()
+        k, tipo = args.get("limite", 10), args.get("tipo")
+        if not idx:
+            res = pd.DataFrame()
+        elif tipo:
+            res = idx.buscar(args["consulta"], k=k, coleccion=tipo)
+        else:
+            # Repuestos primero; las máquinas van aparte para que no desplacen a las piezas.
+            res = pd.concat([idx.buscar(args["consulta"], k=k, coleccion="repuesto"),
+                             idx.buscar(args["consulta"], k=min(3, k), coleccion="familia")], ignore_index=True)
         pi = p.set_index("cod_articulo")
         out = []
         for _, r in res.iterrows():

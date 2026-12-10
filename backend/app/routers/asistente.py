@@ -102,10 +102,11 @@ def ver(cid: str, db: Session = Depends(get_db), u: Usuario = Depends(usuario_ac
         if m["role"] == "user" and isinstance(m["content"], str):
             vista.append({"rol": "usuario", "texto": m["content"], "herramientas": []})
         elif m["role"] == "assistant":
-            texto = "".join(b.get("text", "") for b in m["content"] if b.get("type") == "text")
+            texto = "\n\n".join(b["text"] for b in m["content"] if b.get("type") == "text" and b.get("text"))
             tools = [b["name"] for b in m["content"] if b.get("type") == "tool_use"]
             if vista and vista[-1]["rol"] == "asistente":
-                vista[-1]["texto"] += texto
+                previo = vista[-1]["texto"]
+                vista[-1]["texto"] = f"{previo}\n\n{texto}" if previo and texto else previo + texto
                 vista[-1]["herramientas"] += tools
             else:
                 vista.append({"rol": "asistente", "texto": texto, "herramientas": tools})
@@ -144,6 +145,7 @@ def mensaje(d: Mensaje, db: Session = Depends(get_db), u: Usuario = Depends(usua
             corr = sdb.get(Corrida, corrida_id)
             yield _sse({"tipo": "conversacion", "id": conv_id})
             reintentos_json = 0
+            hubo_texto = False   # para separar con un párrafo el texto de rondas distintas
             for _ronda in range(MAX_RONDAS):
                 try:
                     with cliente.beta.messages.stream(
@@ -160,12 +162,15 @@ def mensaje(d: Mensaje, db: Session = Depends(get_db), u: Usuario = Depends(usua
                         for ev in stream:
                             if ev.type == "content_block_start":
                                 tb = ev.content_block.type
-                                if tb == "tool_use":
+                                if tb == "text" and hubo_texto:
+                                    yield _sse({"tipo": "texto", "delta": "\n\n"})
+                                elif tb == "tool_use":
                                     yield _sse({"tipo": "herramienta", "estado": "pensando",
                                                 "nombre": ev.content_block.name})
                                 elif tb == "fallback":
                                     yield _sse({"tipo": "fallback"})
                             elif ev.type == "content_block_delta" and ev.delta.type == "text_delta":
+                                hubo_texto = True
                                 yield _sse({"tipo": "texto", "delta": ev.delta.text})
                         respuesta = stream.get_final_message()
                     reintentos_json = 0
@@ -230,4 +235,4 @@ def mensaje(d: Mensaje, db: Session = Depends(get_db), u: Usuario = Depends(usua
             sdb.close()
 
     return StreamingResponse(generar(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})

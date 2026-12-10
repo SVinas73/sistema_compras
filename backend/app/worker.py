@@ -120,7 +120,12 @@ def ejecutar(corrida_id: int) -> None:
     db.commit()
 
     def progreso(fase, pct, msg):
-        corrida.fase, corrida.progreso, corrida.mensaje = fase, float(pct), msg
+        # El pipeline llega a "listo" (100%) antes de que se guarden los resultados:
+        # ese tramo final lo reporta el worker.
+        if fase == "listo":
+            return
+        pct = min(float(pct), 0.96) if fase != "guardado" else float(pct)
+        corrida.fase, corrida.progreso, corrida.mensaje = fase, pct, msg
         db.commit()
         print(f"[{int(pct * 100):3d}%] {msg}", flush=True)
 

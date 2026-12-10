@@ -6,3 +6,7 @@ storage/
 .env
 node_modules/
 .next/
+web/*.tsbuildinfo
+web/next-env.d.ts
+web/AGENTS.md
+web/CLAUDE.md
