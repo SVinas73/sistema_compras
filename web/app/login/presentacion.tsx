@@ -396,7 +396,7 @@ export function Presentacion({ quieto }: { quieto: boolean }) {
       <div className="relative flex items-center justify-between px-10 pt-8">
         <div className="flex items-center gap-2.5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/marca/simbolo-192.webp" alt="" className="size-9" />
+          <img src="/marca/simbolo-192-oscuro.webp" alt="" className="size-9" />
           <div className="leading-none">
             <div className="text-[14px] font-bold tracking-[0.04em]">INGCO</div>
             <div className="mt-1 text-[11px] text-white/45">Sistema de compras</div>

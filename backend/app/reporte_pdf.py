@@ -383,7 +383,7 @@ def _lienzo(r: Reporte):
             self.setFont(F, 7)
             pie = f"Generado el {r.generado:%d/%m/%Y %H:%M}" + (f" por {r.por}" if r.por else "")
             self.drawString(MARGEN_X, 18, pie)
-            self.drawCentredString(w / 2, 18, "INGCO Repuestos Express  ·  Uso interno")
+            self.drawCentredString(w / 2, 18, "INGCO  ·  Sistema de compras  ·  Uso interno")
             self.setFillColor(INK2)
             self.setFont(F_MED, 7.5)
             self.drawRightString(w - MARGEN_X, 18, f"Página {n} de {total}")
