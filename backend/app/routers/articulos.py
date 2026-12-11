@@ -4,20 +4,25 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import resultados as R
+from .. import compras as CH, resultados as R
 from ..db import get_db
 from ..deps import usuario_actual
 from ..indice import indice_de
-from ..models import Ajuste, Archivo, CompraHerramienta, Corrida, PedidoLinea
+from ..models import Ajuste, Archivo, Corrida, PedidoLinea
 from ..settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
 from src import config as cfg  # noqa: E402
 
 router = APIRouter(tags=["articulos"])
+
+
+def CH_familia(cod: str) -> str:
+    """Código de la herramienta de un repuesto o familia (sin prefijo ING- y sin -SP-)."""
+    from ..archivos import familia_de
+    return familia_de(cod)
 
 
 def _f(v, nd=1):
@@ -57,9 +62,14 @@ def _cascada(x) -> list[dict]:
               "tipo": "suma"},
              {"id": "seguridad", "label": f"Colchón de seguridad (escenario P{nivel})",
               "valor": _f(sin_tope - x["pred_esperada"]), "tipo": "suma"}]
-    if x["objetivo"] < sin_tope - 1e-6:
+    extra = float(R.limpiar(x.get("extra_contenedor")) or 0)
+    base = x["objetivo"] - extra
+    if base < sin_tope - 1e-6:
         pasos.append({"id": "tope", "label": "Tope de sensatez (máx. histórico × "
-                      f"{cfg.TOPE_FACTOR})", "valor": _f(x["objetivo"] - sin_tope), "tipo": "resta"})
+                      f"{cfg.TOPE_FACTOR})", "valor": _f(base - sin_tope), "tipo": "resta"})
+    if extra > 0:
+        pasos.append({"id": "contenedor", "label": "Herramientas que llegan en contenedores",
+                      "valor": _f(extra), "tipo": "suma"})
     pasos += [{"id": "objetivo", "label": "Stock objetivo", "valor": _f(x["objetivo"]), "tipo": "total"},
               {"id": "stock", "label": "Stock físico", "valor": _f(-x["stock_fisico"]), "tipo": "resta"},
               {"id": "camino", "label": "En camino (ya pedido)", "valor": _f(-x["en_camino"]), "tipo": "resta"}]
@@ -95,7 +105,9 @@ def _explicacion(x, hist12) -> list[dict]:
     nivel = int(cfg.PERCENTIL_POR_CLASE[x["clase_abc"]] * 100)
     out.append({"tono": "neutro", "texto": f"Clase {x['clase_abc']} por facturación: se cubre el escenario P{nivel} "
                                            f"(alcanza en el {nivel}% de los casos)."})
-    if x["objetivo"] < (x.get(f"p{nivel}") or 0) - 1e-6:
+    extra = float(R.limpiar(x.get("extra_contenedor")) or 0)
+    herr = float(R.limpiar(x.get("herr_contenedor")) or 0)
+    if x["objetivo"] - extra < (x.get(f"p{nivel}") or 0) - 1e-6:
         out.append({"tono": "info", "texto": "Se aplicó el tope de sensatez: el escenario superaba lo máximo que "
                                              "vendió históricamente."})
     if x.get("alerta"):
@@ -105,6 +117,15 @@ def _explicacion(x, hist12) -> list[dict]:
     if ya is not None and ya == ya and ya > 0:
         out.append({"tono": "info", "texto": f"Ya se pidieron {ya:g} u. ({x.get('pedido_ref') or 'planillas semanales'}) "
                                              "que el ERP todavía no muestra en camino: se descuentan de la compra."})
+    if herr > 0:
+        ref = R.limpiar(x.get("contenedor_ref")) or "contenedores"
+        if extra > 0:
+            out.append({"tono": "sube", "texto": f"Llegan {herr:g} herramientas {x['familia']} ({ref}): como este "
+                                                 f"repuesto se vende seguido, el objetivo sube {extra:.1f} u. "
+                                                 "(dato extra; lo principal es lo que vendió)."})
+        else:
+            out.append({"tono": "info", "texto": f"Llegan {herr:g} herramientas {x['familia']} ({ref}), pero este "
+                                                 "repuesto casi no se vende: no se sumó nada a la compra."})
     lt = cfg.LEAD_TIME_MESES
     a = x.get("alcance_meses")
     if a is not None and np.isfinite(a):
@@ -150,9 +171,8 @@ def detalle(cod: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
         .sort_values("ventas_ult_3m", ascending=False).head(10)
     hermanos = [{"cod": r.cod_articulo, "nom": r.nom_articulo, "ventas_3m": _f(r.ventas_ult_3m),
                  "comprar": int(r.comprar), "urgencia": R.codigo_urgencia(r.urgencia)} for r in herm.itertuples()]
-    compras = db.query(CompraHerramienta.mes, func.sum(CompraHerramienta.cantidad)) \
-        .filter(CompraHerramienta.familia == x["familia"]).group_by(CompraHerramienta.mes) \
-        .order_by(CompraHerramienta.mes).all()
+    fam_h = CH_familia(cod)
+    compras = CH.por_mes(db, fam_h)
     # Lo que se aprobó de este código en órdenes anteriores
     previas = db.query(Ajuste, Corrida).join(Corrida, Corrida.id == Ajuste.corrida_id) \
         .filter(Ajuste.cod == cod, Ajuste.corrida_id != c.id, Ajuste.estado == "aprobado", Corrida.estado == "ok") \
@@ -174,13 +194,20 @@ def detalle(cod: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
             "p80", "p90", "p95", "objetivo", "tope", "stock_seguridad", "posicion", "stock_fisico", "en_camino",
             "pendiente_entregar", "pedido_semanal", "necesidad", "alcance_meses", "prob_demanda", "tendencia", "tendencia_larga",
             "meses_desde_ultima_venta", "edad_meses", "pedidos_taller_3m", "factor_horizonte",
-            "max_horizonte_historico", "baseline_3m", "pred_modelo_3m")},
+            "max_horizonte_historico", "baseline_3m", "pred_modelo_3m", "herr_contenedor", "extra_contenedor",
+            "factor_contenedor")},
         "ajuste": {"cantidad": cant, "estado": aj.estado if aj else "pendiente", "nota": aj.nota if aj else "",
                    "editado": bool(aj and aj.cantidad is not None)},
         "historia": historia, "pronostico": pron, "cobertura": cobertura, "cascada": _cascada(x),
         "explicacion": _explicacion(x, serie.iloc[-12:].tolist() if len(serie) else []),
         "backtest": track, "hermanos": hermanos,
         "compras_herramienta": [{"mes": mm, "cantidad": float(q)} for mm, q in compras],
+        # Contenedores (loading lists) donde viene su herramienta
+        "contenedores": [{"contenedor": r["contenedor"], "fecha": r["fecha"], "marca": r["marca"],
+                          "cantidad": float(r["cantidad"]), "herramienta": r["cod"], "nombre": r["nombre"]}
+                         for r in CH.contenedores_de(db, fam_h)],
+        "contenedor": {"unidades": _f(x.get("herr_contenedor") or 0), "extra": _f(x.get("extra_contenedor") or 0, 2),
+                       "detalle": R.limpiar(x.get("contenedor_ref")) or ""},
         "pedidos_anteriores": pedidos,
         # Planillas semanales (REPINGCO…) donde aparece este código
         "pedidos_semanales": [{"fecha": pl.fecha, "planilla": Path(ar.nombre).stem, "clase": pl.clase,
@@ -199,8 +226,7 @@ def familia(fam: str, db: Session = Depends(get_db), _=Depends(usuario_actual)):
         raise HTTPException(404, "Familia no encontrada")
     m = R.matriz_ventas(c.id)
     serie = m.loc[m.index.intersection(f["cod_articulo"])].sum()
-    compras = dict(db.query(CompraHerramienta.mes, func.sum(CompraHerramienta.cantidad))
-                   .filter(CompraHerramienta.familia == fam).group_by(CompraHerramienta.mes).all())
+    compras = dict(CH.por_mes(db, CH_familia(fam)))
     meses = sorted(set(d.strftime("%Y-%m") for d in serie.index) | set(compras))
     sv = {d.strftime("%Y-%m"): float(v) for d, v in serie.items()}
     skus = f.sort_values(["comprar", "ventas_ult_3m"], ascending=False)

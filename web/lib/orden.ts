@@ -1,7 +1,7 @@
 "use client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api, ApiError, type Estado, type Orden } from "./api";
+import { api, ApiError, type Estado, type LimiteOrden, type Orden } from "./api";
 
 export interface CambioOrden {
   cantidad?: number;
@@ -46,6 +46,8 @@ export function useAjustar() {
     onSettled: (_d, _e, { cod }) => {
       qc.invalidateQueries({ queryKey: ["articulo", cod] });
       qc.invalidateQueries({ queryKey: ["tablero"] });
+      // con límite de artículos, aprobar o editar puede cambiar qué líneas entran
+      if (qc.getQueryData<Orden>(["orden"])?.limite?.limite) qc.invalidateQueries({ queryKey: ["orden"] });
     },
   });
 }
@@ -69,6 +71,22 @@ export function useLote() {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ["tablero"] });
       qc.invalidateQueries({ queryKey: ["articulo"] });
+      if (qc.getQueryData<Orden>(["orden"])?.limite?.limite) qc.invalidateQueries({ queryKey: ["orden"] });
     },
+  });
+}
+
+/** Cambia cuántos artículos lleva la orden (null = todos). Refresca todo lo que depende de la orden. */
+export function useLimite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (d: { limite: number | null; criterio: string }) => api<LimiteOrden>("/orden/limite", { method: "PUT", json: d }),
+    onSuccess: (r) => {
+      qc.invalidateQueries();
+      toast.success(r.limite ? `La orden queda con ${r.limite.toLocaleString("es-UY")} artículos` : "La orden vuelve a tener todo lo sugerido", {
+        description: r.fuera ? `${r.fuera.toLocaleString("es-UY")} sugeridos quedan afuera` : undefined,
+      });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo cambiar el límite"),
   });
 }

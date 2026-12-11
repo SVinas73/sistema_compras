@@ -6,23 +6,37 @@ exporta la orden a Excel.
 
 - **Tablero**: inversión sugerida, urgencias, cobertura del catálogo y adónde va la plata.
 - **Orden de compra**: la tabla para decidir. Podés ajustar cantidades y aprobar o
-  descartar. Funciona con teclado (`j`/`k` para moverte, `a` aprueba, `d` descarta,
-  `?` muestra los atajos).
+  descartar, y elegir **cuántos artículos lleva la orden** (por ejemplo 100 de 821).
+  Funciona con teclado (`j`/`k` para moverte, `a` aprueba, `d` descarta, `?` muestra
+  los atajos).
 - **Detalle de cada repuesto**: muestra por qué se sugiere esa cantidad, las ventas
   con el pronóstico y el stock proyectado con y sin la compra.
 - **Precisión**: cuánto acertó el modelo en el pasado (backtest honesto).
 - **Órdenes anteriores**: cada orden generada, con lo que se aprobó, y su Excel.
 - **Reportes**: pedidos realizados, órdenes, decisiones y ventas entre las fechas que
   elijas, en PDF (con el símbolo), Excel o CSV.
-- **Herramientas**: las compras de herramientas por máquina, que se usan solo como contexto.
-- **Datos**: subir planillas, activar o desactivar archivos, procesar y ver el historial de corridas.
+- **Herramientas**: los contenedores de herramientas cargados (loading lists) y, por
+  máquina, cuántas herramientas llegan y cuántos repuestos se venden.
+- **Datos**: subir planillas, ver qué archivo está usando cada tipo, abrir el panel con
+  todos los archivos (bajar, activar, desactivar o eliminar), procesar y ver el historial
+  de corridas.
+- **Avisos** (la campana al lado del buscador): todo lo que conviene saber, ordenado por
+  importancia. Por ejemplo: ventas viejas, stock desactualizado, cambios sin procesar,
+  corridas con error, archivos con problemas, repuestos críticos, líneas sin precio,
+  herramientas de un contenedor sin repuestos o la orden limitada. Cada aviso lleva a
+  la pantalla para resolverlo; los críticos además aparecen como notificación.
 - **Asistente** (opcional): preguntas en lenguaje natural. Responde solo con tus datos.
 - **Usuarios**: roles de administrador, comprador y solo lectura.
 - `Ctrl/⌘ K` busca cualquier repuesto o máquina desde cualquier pantalla.
 
-Al entrar se ve primero el video de portada (una vez por pestaña; se puede saltar). El
-login explica la plataforma con una presentación animada, y mientras se procesa una
-corrida, en **Datos** aparece un minijuego simple que se puede cerrar.
+Al entrar se ve primero el video de portada (una vez por pestaña; se puede saltar; en
+tema claro va en una tarjeta sobre fondo claro). El login explica la plataforma con una
+presentación animada que sigue al tema, con un fondo WebGL liviano. Mientras se procesa
+una corrida, en **Datos** aparece un minijuego que se puede cerrar: como el del
+dinosaurio, va cada vez más rápido y cada nivel suma obstáculos nuevos.
+
+El cambio de tema claro/oscuro usa View Transitions: el tema nuevo entra en un círculo
+desde el botón, sin trabar la pantalla aunque la orden tenga cientos de líneas.
 
 ## Cómo está armado
 
@@ -165,13 +179,34 @@ código ni en el repo.
 ## Cómo se usa mes a mes
 
 **Datos nuevos.** Subí las planillas actualizadas en **Datos** y tocá **Procesar**.
-- *Ventas y stock* y *compras de herramientas*: pueden estar varios archivos activos.
-  Las ventas se suman por mes (si un mes está en dos archivos, gana el más nuevo) y el
-  stock, en camino y pendientes salen siempre del archivo más nuevo. Si subís una
-  planilla que ya trae toda la historia, podés desactivar la vieja o dejarla: da igual.
+- *Ventas y stock*: pueden estar varios archivos activos. Las ventas se suman por mes
+  (si un mes está en dos archivos, gana el más nuevo) y el stock, en camino y pendientes
+  salen siempre del archivo más nuevo. Si subís una planilla que ya trae toda la
+  historia, podés desactivar la vieja o dejarla: da igual.
 - *Maestro de artículos*, *histórico EDINTOR* y *solicitudes de taller*: uno a la vez.
   El nuevo reemplaza al anterior, que queda guardado e inactivo.
 - Cualquier planilla cargada se puede descargar desde la tabla de archivos.
+
+**Contenedores de herramientas.** Subí la *loading list* de cada contenedor tal como
+llega, con su nombre original, por ejemplo
+`Loading list of IN141N container on NOV. 29 2026 for Uruguay INGCO.xlsx` (también
+sirve con guiones bajos, como queda al bajarla del navegador o de WhatsApp). Del nombre
+salen el contenedor, la fecha y la marca; si el nombre no los dice, se toman del título
+de la planilla. Se usan la columna A (*Item No.*, el código de la herramienta) y la F
+(*Qty*); las filas de *ORDER NUMBER*, *Spare parts* y *TOTAL* se saltean.
+
+- Quedan todas guardadas como historial: subir otra no reemplaza a las anteriores. Solo
+  si volvés a subir **el mismo contenedor**, la nueva reemplaza a la vieja.
+- Para el pedido de repuestos son un dato extra: lo principal sigue siendo cuánto se
+  vendió de cada repuesto. El código de la máquina es lo que va antes de `-SP-`
+  (`GHPW2003-SP-34` es un repuesto de la `GHPW2003`). Si llegan herramientas de esa
+  máquina en un contenedor de los últimos 6 meses (o uno que todavía no llegó), el
+  objetivo de **sus repuestos que se vienen vendiendo** sube un poco: más cuanto más
+  herramientas llegan y cuanto más seguido se vende el repuesto, con un tope de 30 %.
+  Un repuesto sin ventas no se pide por esto.
+- En la orden y en la ficha de cada repuesto se ve qué contenedor lo hizo subir y en
+  cuántas unidades. En **Herramientas** están los contenedores cargados y las
+  herramientas que no tienen repuestos en el sistema.
 
 **Pedidos de cada semana.** Subí el Excel de lo que pediste con este nombre (la fecha
 va como DDMMAAAA):
@@ -199,6 +234,14 @@ piden por esto, y la ficha de cada repuesto dice en qué planilla y fecha aparec
 **Reportes.** En **Reportes** elegís el tipo, las fechas (o un atajo: esta semana, este
 mes, últimos 3 meses...) y lo bajás en PDF, Excel o CSV. El CSV usa `;` y coma decimal,
 para que Excel en español lo abra bien.
+
+**Tamaño de la orden.** En **Orden de compra**, el botón con la cantidad de artículos
+(por ejemplo *812 artículos*) deja elegir entre todo lo sugerido o un número fijo, y con
+qué criterio se eligen: prioridad (urgencia y cobertura), lo que más se vende o lo que
+más factura. Lo que aprobaste o editaste a mano siempre queda y cuenta dentro del
+límite. Lo que queda afuera se ve en una lista y se puede sumar con un clic. El límite
+se aplica en todo: tablero, gráficas, Excel, reportes, asistente, avisos e historial, y
+la corrida siguiente lo conserva.
 
 **Órdenes.** Cada vez que se procesa se genera una orden nueva y pasa a ser la vigente;
 la anterior no se borra ni se modifica. En **Órdenes anteriores** se ve cada orden con lo

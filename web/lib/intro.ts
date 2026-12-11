@@ -13,7 +13,7 @@ function cerrar(){if(fin)return;fin=true;clearTimeout(t);
 try{sessionStorage.setItem('sc-intro','1')}catch(e){}
 r.classList.add('sc-intro-fuera');document.documentElement.classList.remove('sc-intro-activo');
 try{window.dispatchEvent(new Event('sc-intro-fin'))}catch(e){}
-setTimeout(function(){try{v.pause()}catch(e){}r.remove()},650)}
+setTimeout(function(){try{v.pause()}catch(e){}r.remove()},900)}
 document.getElementById('sc-intro-saltar').onclick=cerrar;
 r.addEventListener('click',function(e){if(e.target===r)cerrar()});
 document.addEventListener('keydown',function k(e){if(e.key==='Escape'||e.key==='Enter'||e.key===' '){document.removeEventListener('keydown',k);cerrar()}});

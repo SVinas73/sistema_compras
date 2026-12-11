@@ -22,6 +22,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Cargando, Vacio } from "@/components/ui/vacio";
 import { Dialogo } from "@/components/ui/dialogo";
 import { Sparkline } from "@/components/charts/areas";
+import { BotonLimite, DialogoFuera, DialogoLimite } from "@/components/orden/limite";
 
 type Orden_ = "urgencia" | "cod" | "ventas_3m" | "stock" | "alcance" | "cantidad" | "inversion";
 const COLS = "grid-cols-[40px_minmax(280px,2.6fr)_112px_44px_86px_72px_62px_72px_70px_118px_90px_96px]";
@@ -187,7 +188,11 @@ function OrdenInner() {
   const [foco, setFoco] = useState(-1);
   const [ayuda, setAyuda] = useState(false);
   const [verCubiertos, setVerCubiertos] = useState(false);
+  const [verLimite, setVerLimite] = useState(false);
+  const [verFuera, setVerFuera] = useState(false);
   const cubiertos = data?.cubiertos ?? [];
+  const lim = data?.limite;
+  const dialogo = ayuda || verCubiertos || verLimite || verFuera;
   const ultimoSel = useRef<string | null>(null);
 
   // reflejar filtros en la URL (compartibles)
@@ -304,7 +309,7 @@ function OrdenInner() {
     const f = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (sku || ayuda || verCubiertos) return; // con el panel o un diálogo abierto no se navega la tabla
+      if (sku || dialogo) return; // con el panel o un diálogo abierto no se navega la tabla
       const k = e.key.toLowerCase();
       const mover = (d: number) => {
         e.preventDefault();
@@ -337,7 +342,7 @@ function OrdenInner() {
     window.addEventListener("keydown", f);
     return () => window.removeEventListener("keydown", f);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibles, foco, sel, puede, sku, ayuda, verCubiertos]);
+  }, [visibles, foco, sel, puede, sku, dialogo]);
 
   const toggle = <T,>(s: Set<T>, x: T) => {
     const n = new Set(s);
@@ -357,7 +362,23 @@ function OrdenInner() {
             <p className="mt-1 text-[13.5px] text-ink-2">
               {data ? (
                 <>
-                  {num(filas.length)} repuestos sugeridos con ventas hasta <span className="capitalize">{mesLargo(data.datos_hasta)}</span>. Ajustá cantidades, aprobá y exportá.
+                  {lim?.limite != null ? (
+                    <>
+                      {num(filas.length)} de {num(lim.sugeridas)} repuestos sugeridos
+                    </>
+                  ) : (
+                    <>{num(filas.length)} repuestos sugeridos</>
+                  )}{" "}
+                  con ventas hasta <span className="capitalize">{mesLargo(data.datos_hasta)}</span>. Ajustá cantidades, aprobá y exportá.
+                  {lim?.limite != null && lim.fuera > 0 && (
+                    <button
+                      onClick={() => setVerFuera(true)}
+                      className="ml-2 inline-flex items-center gap-1 rounded-full bg-surface-3 px-2 py-0.5 align-[1px] text-[12px] font-medium text-ink-2 transition-colors hover:bg-border"
+                    >
+                      <ListFilter className="size-3.5" />
+                      {cuenta(lim.fuera, "sugerido", "sugeridos")} afuera por el límite
+                    </button>
+                  )}
                   {cubiertos.length > 0 && (
                     <button
                       onClick={() => setVerCubiertos(true)}
@@ -377,6 +398,7 @@ function OrdenInner() {
             <Boton variante="fantasma" icono={<Keyboard className="size-4" />} onClick={() => setAyuda(true)}>
               Atajos
             </Boton>
+            {data?.editable !== false && <BotonLimite lim={lim} puede={puede} onAbrir={() => setVerLimite(true)} />}
             <Boton icono={<Download className="size-4" />} onClick={() => (window.location.href = "/api/orden/export.xlsx?incluir_pendientes=false")}>
               Sólo aprobados
             </Boton>
@@ -584,6 +606,8 @@ function OrdenInner() {
           </table>
         </div>
       </Dialogo>
+      <DialogoLimite abierto={verLimite} onCerrar={() => setVerLimite(false)} lim={lim} puede={puede} />
+      <DialogoFuera abierto={verFuera} onCerrar={() => setVerFuera(false)} orden={data} puede={puede} />
       <Dialogo abierto={ayuda} onCerrar={() => setAyuda(false)} titulo="Atajos de teclado" descripcion="Para revisar la orden sin soltar el teclado.">
         <dl className="space-y-2 text-[13px]">
           {[

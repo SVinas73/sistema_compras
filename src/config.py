@@ -19,6 +19,9 @@ RUTA_HISTORICO = RAIZ / "data" / "historico"
 # Opcionales: se usan para no volver a pedir lo que ya se pidió y el ERP todavía
 # no muestra «en camino». Ver src/pedidos.py.
 RUTA_PEDIDOS = RAIZ / "data" / "pedidos"
+# Loading lists de contenedores de herramientas (opcionales): las herramientas
+# que llegan suman demanda futura de SUS repuestos. Ver src/contenedores.py.
+RUTA_CONTENEDORES = RAIZ / "data" / "contenedores"
 # Fecha de la foto de stock (planilla de ventas). La app web usa el día en que se
 # subió la planilla de ventas más nueva; si queda en None se usa la fecha de hoy.
 FECHA_FOTO = None
@@ -27,12 +30,12 @@ FECHA_FOTO = None
 def usar_directorio(base: Path) -> None:
     """Apunta todo el pipeline a otra carpeta de trabajo (la app web arma
     una por corrida con los archivos activos). Misma estructura que data/."""
-    global RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO, RUTA_PEDIDOS
+    global RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO, RUTA_PEDIDOS, RUTA_CONTENEDORES
     base = Path(base)
     RUTA_RAW, RUTA_PROCESSED = base / "raw", base / "processed"
     RUTA_TALLER, RUTA_HISTORICO = base / "taller", base / "historico"
-    RUTA_PEDIDOS = base / "pedidos"
-    for r in (RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO, RUTA_PEDIDOS):
+    RUTA_PEDIDOS, RUTA_CONTENEDORES = base / "pedidos", base / "contenedores"
+    for r in (RUTA_RAW, RUTA_PROCESSED, RUTA_TALLER, RUTA_HISTORICO, RUTA_PEDIDOS, RUTA_CONTENEDORES):
         r.mkdir(parents=True, exist_ok=True)
 
 # ---------- Negocio ----------
@@ -56,6 +59,17 @@ ABC_CORTE_B = 95
 # sobre-compra en items intermitentes cuando el cuantil se dispara por un pico.
 # Subir da más colchón (más stock); bajar es más conservador.
 TOPE_FACTOR = 1.5
+
+# Contenedores de herramientas (dato EXTRA para la orden de repuestos; lo
+# principal es siempre lo que vendió cada repuesto). Ver src/contenedores.py.
+#   VENTANA: cuenta contenedores de los últimos N meses y los que vienen.
+#   TOPE:    el objetivo de un repuesto sube como mucho este porcentaje (0.30 = +30%).
+#   K:       unidades de herramienta para llegar a la mitad del tope.
+# El ajuste se multiplica por la regularidad de venta del repuesto (meses con
+# venta en el último año): un repuesto que no vende no sube.
+CONTENEDORES_VENTANA_MESES = 6
+CONTENEDORES_TOPE = 0.30
+CONTENEDORES_K = 100
 
 EXCLUIR = [
     "PMDSBD02-SP-P.9",

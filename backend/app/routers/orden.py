@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .. import resultados as R
 from ..db import get_db
 from ..deps import auditar, puede_editar, usuario_actual
-from ..models import Ajuste, Corrida, Usuario
+from ..models import Ajuste, Corrida, OrdenConfig, Usuario
 
 router = APIRouter(prefix="/orden", tags=["orden"])
 ESTADOS = ("pendiente", "aprobado", "descartado")
@@ -20,7 +20,32 @@ def _ajustes(db, cid) -> dict[str, Ajuste]:
     return {a.cod: a for a in db.query(Ajuste).filter(Ajuste.corrida_id == cid)}
 
 
+CRITERIOS = {
+    "prioridad": "Más urgentes primero (urgencia y meses de stock)",
+    "ventas": "Más vendidos primero (últimos 3 meses)",
+    "valor": "Mayor facturación primero (clase ABC)",
+}
+ORDEN_URG = {"critico": 0, "alto": 1, "medio": 2, "bajo": 3}
+
+
+def config_orden(db: Session, cid: int) -> OrdenConfig | None:
+    return db.get(OrdenConfig, cid)
+
+
+def _rankear(p: pd.DataFrame, criterio: str) -> pd.DataFrame:
+    """Ordena las líneas sugeridas según el criterio del límite."""
+    if criterio == "ventas":
+        return p.sort_values(["ventas_ult_3m", "inversion_final"], ascending=[False, False])
+    if criterio == "valor":
+        return p.sort_values(["ingresos", "ventas_ult_3m"], ascending=[False, False])
+    return p.assign(_o=p["urg"].map(ORDEN_URG)).sort_values(
+        ["_o", "alcance_meses", "inversion_final"], ascending=[True, True, False]).drop(columns="_o")
+
+
 def filas_orden(db: Session, cid: int, todos: bool = False) -> pd.DataFrame:
+    """Líneas de la orden con las decisiones del comprador y el límite de artículos.
+    TODO lo que muestra la orden (tablero, gráficas, Excel, reportes, asistente)
+    sale de acá, así todo respeta el mismo límite."""
     p = R.panel(cid).copy()
     aj = _ajustes(db, cid)
     if not todos:
@@ -32,7 +57,50 @@ def filas_orden(db: Session, cid: int, todos: bool = False) -> pd.DataFrame:
     p["editado"] = [c in aj and aj[c].cantidad is not None for c in p["cod_articulo"]]
     p["inversion_final"] = (p["cantidad"] * p["Fob"].fillna(0)).round(2)
     p["urg"] = p["urgencia"].map(R.codigo_urgencia)
+    p["fuera_limite"] = False
+    cfg = config_orden(db, cid)
+    if cfg and cfg.limite is not None:
+        # Las decisiones explícitas (aprobado o cantidad editada) siempre quedan y
+        # cuentan dentro del límite; el resto se completa por el criterio elegido.
+        manual = {c for c, a in aj.items() if a.estado == "aprobado" or a.cantidad is not None}
+        cand = p[(p["comprar"] > 0) & (p["estado"] != "descartado")]
+        fijos = cand[cand["cod_articulo"].isin(manual)]
+        resto = _rankear(cand[~cand["cod_articulo"].isin(manual)], cfg.criterio)
+        quedan = set(fijos["cod_articulo"]) | set(resto["cod_articulo"].head(max(0, cfg.limite - len(fijos))))
+        fuera = (p["comprar"] > 0) & ~p["cod_articulo"].isin(quedan) & (p["estado"] != "descartado")
+        p.loc[fuera, "fuera_limite"] = True
+        p.loc[fuera, "cantidad"] = 0
+        p["inversion_final"] = (p["cantidad"] * p["Fob"].fillna(0)).round(2)
     return p
+
+
+def info_limite(db: Session, cid: int, p: pd.DataFrame | None = None) -> dict:
+    """Resumen del límite para mostrar en la orden, el tablero y los avisos."""
+    cfg = config_orden(db, cid)
+    p = filas_orden(db, cid) if p is None else p
+    sugeridas = p[(p["comprar"] > 0) & (p["estado"] != "descartado")]
+    fuera = p[p["fuera_limite"]]
+    return {"limite": cfg.limite if cfg else None, "criterio": cfg.criterio if cfg else "prioridad",
+            "criterios": CRITERIOS, "sugeridas": int(len(sugeridas)), "fuera": int(len(fuera)),
+            "usd_fuera": round(float((fuera["comprar"] * fuera["Fob"].fillna(0)).sum()), 2)}
+
+
+def totales_con_limite(db: Session, cid: int) -> dict | None:
+    """Totales de la orden con el límite aplicado (igual que el tablero), para
+    el historial de corridas y de órdenes. None si esa corrida no tiene límite."""
+    cfg = config_orden(db, cid)
+    if not cfg or cfg.limite is None:
+        return None
+    try:
+        o = filas_orden(db, cid)
+    except Exception:   # sin resultados guardados de esa corrida
+        return None
+    if o.empty:
+        return None
+    vivos = o[(o["cantidad"] > 0) & (o["estado"] != "descartado")]
+    sugeridas = o[(o["comprar"] > 0) & (o["estado"] != "descartado")]
+    return {"limite": cfg.limite, "sugeridas": int(len(sugeridas)), "lineas": int(len(vivos)),
+            "unidades": int(vivos["cantidad"].sum()), "usd": round(float(vivos["inversion_final"].sum()), 2)}
 
 
 def _spark(cid, cods) -> dict:
@@ -66,6 +134,8 @@ def historial(db: Session = Depends(get_db), _=Depends(usuario_actual)):
             "fecha": (c.fin or c.creada).isoformat(), "por": nombres.get(c.iniciada_por_id),
             "sugerido": {"lineas": r.get("skus_a_comprar", 0), "unidades": r.get("unidades", 0),
                          "usd": round(r.get("inversion_usd", 0.0), 2)},
+            # con límite de artículos: lo que de verdad lleva la orden
+            "con_limite": totales_con_limite(db, c.id),
             "aprobado": {"lineas": len(apr), "unidades": sum(_cantidad(a) for a in apr),
                          "usd": round(sum(_cantidad(a) * (a.fob or 0) for a in apr), 2),
                          "usd_completo": all(a.fob is not None for a in apr)},
@@ -83,10 +153,12 @@ def listar(todos: bool = False, corrida: int | None = None, db: Session = Depend
     c = R.corrida_ok(db, corrida)
     if R.panel(c.id).empty:
         return _orden_sin_resultados(db, c)
-    p = filas_orden(db, c.id, todos)
-    orden_urg = {"critico": 0, "alto": 1, "medio": 2, "bajo": 3}
-    p = p.assign(_o=p["urg"].map(orden_urg)).sort_values(["_o", "alcance_meses", "inversion_final"],
-                                                          ascending=[True, True, False])
+    completo = filas_orden(db, c.id, todos)
+    lim = info_limite(db, c.id, completo if not todos else None)
+    fuera = completo[completo["fuera_limite"]]
+    p = completo[~completo["fuera_limite"]] if not todos else completo
+    p = p.assign(_o=p["urg"].map(ORDEN_URG)).sort_values(["_o", "alcance_meses", "inversion_final"],
+                                                         ascending=[True, True, False])
     spark = _spark(c.id, p["cod_articulo"].tolist())
     cols = {"cod_articulo": "cod", "nom_articulo": "nom", "familia": "familia", "maquina": "maquina",
             "clase_abc": "clase", "urg": "urgencia", "motivo": "motivo", "alerta": "alerta",
@@ -103,8 +175,39 @@ def listar(todos: bool = False, corrida: int | None = None, db: Session = Depend
     for f in filas:
         f["spark"] = spark.get(f["cod"], [])
     meses = [d.strftime("%Y-%m") for d in R.matriz_ventas(c.id).columns[-12:]]
+    fuera = _rankear(fuera, lim["criterio"])
     return {"corrida_id": c.id, "datos_hasta": c.datos_hasta, "meses_spark": meses, "filas": filas,
-            "editable": c.id == R.corrida_vigente(db).id, "completa": True, "cubiertos": _cubiertos(c.id)}
+            "editable": c.id == R.corrida_vigente(db).id, "completa": True, "cubiertos": _cubiertos(c.id),
+            "limite": lim,
+            "fuera_limite": R.registros(fuera[["cod_articulo", "nom_articulo", "urg", "comprar", "Fob",
+                                               "ventas_ult_3m", "alcance_meses"]].rename(columns={
+                "cod_articulo": "cod", "nom_articulo": "nom", "urg": "urgencia", "comprar": "sugerido",
+                "Fob": "fob", "ventas_ult_3m": "ventas_3m", "alcance_meses": "alcance"}))}
+
+
+class LimiteIn(BaseModel):
+    limite: int | None = Field(default=None, ge=1, le=100000)
+    criterio: str = "prioridad"
+
+
+@router.get("/limite")
+def ver_limite(db: Session = Depends(get_db), _=Depends(usuario_actual)):
+    c = R.corrida_vigente(db)
+    return info_limite(db, c.id)
+
+
+@router.put("/limite")
+def poner_limite(d: LimiteIn, db: Session = Depends(get_db), u: Usuario = Depends(puede_editar)):
+    """Cuántos artículos lleva la orden vigente (None = todos los sugeridos)."""
+    if d.criterio not in CRITERIOS:
+        raise HTTPException(422, "Criterio inválido")
+    c = R.corrida_vigente(db)
+    cfg = config_orden(db, c.id) or OrdenConfig(corrida_id=c.id)
+    cfg.limite, cfg.criterio, cfg.usuario_id = d.limite, d.criterio, u.id
+    db.add(cfg)
+    auditar(db, u, "orden_limite", corrida=c.id, limite=d.limite, criterio=d.criterio)
+    db.commit()
+    return info_limite(db, c.id)
 
 
 def _cubiertos(cid: int) -> list[dict]:

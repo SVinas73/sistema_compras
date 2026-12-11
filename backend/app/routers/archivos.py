@@ -34,16 +34,17 @@ def listar(db: Session = Depends(get_db), _=Depends(usuario_actual)):
     nombres = _nombres(db)
     archivos = db.query(Archivo).order_by(Archivo.subido.desc()).all()
     ultima = db.query(Corrida).filter(Corrida.estado == "ok").order_by(Corrida.id.desc()).first()
-    usados = {a["id"] for a in (ultima.archivos if ultima else [])}
-    # Solo cuentan los que usa «Procesar» (las compras de herramientas se leen en vivo)
-    activos = {a.id for a in archivos if a.activo and a.tipo != "compras_herramientas"}
+    # Todo lo activo entra en «Procesar» (los contenedores de herramientas también:
+    # suben el objetivo de sus repuestos)
+    nuevos, quitados = arch.sin_procesar(ultima, [a for a in archivos if a.activo])
     return {
         "archivos": [archivo_out(a, nombres) for a in archivos],
         "tipos": [{"tipo": t, "etiqueta": arch.ETIQUETAS[t], "multiple": t in arch.MULTIPLES,
                    "obligatorio": t == "ventas",
-                   "activos": sum(1 for a in archivos if a.tipo == t and a.activo)} for t in TIPOS_ARCHIVO],
+                   "activos": sum(1 for a in archivos if a.tipo == t and a.activo),
+                   "total": sum(1 for a in archivos if a.tipo == t)} for t in TIPOS_ARCHIVO],
         # Hay cambios en los datos que la última corrida no incluye
-        "cambios_sin_procesar": activos != (usados & activos) or bool(usados - activos),
+        "cambios_sin_procesar": bool(nuevos or quitados),
         # Dónde corre «Procesar»: en este servidor o en GitHub Actions
         "ejecutor": get_settings().ejecutor,
     }
@@ -104,11 +105,11 @@ async def subir(file: UploadFile = File(...), tipo: str | None = Form(default=No
         for viejo in db.query(Archivo).filter(Archivo.tipo == detectado, Archivo.id != a.id,
                                               Archivo.activo.is_(True)):
             viejo.activo = False
-    if detectado == "pedidos":            # la misma planilla (tipo, marca y fecha) subida de nuevo la reemplaza
-        for viejo in db.query(Archivo).filter(Archivo.tipo == "pedidos", Archivo.id != a.id,
-                                              Archivo.activo.is_(True)):
-            if (viejo.resumen or {}).get("clave") == resumen.get("clave"):
-                viejo.activo = False
+    # La misma planilla semanal (tipo, marca y fecha) o el mismo contenedor subido de
+    # nuevo reemplaza al anterior; los demás quedan siempre como historial.
+    if resumen.get("clave") and detectado in ("pedidos", "compras_herramientas"):
+        _desactivar_misma_clave(db, a, detectado, resumen["clave"])
+    if detectado == "pedidos":
         filas = arch.leer_pedido(destino)
         db.add_all([PedidoLinea(archivo_id=a.id, fecha=resumen["fecha"], clase=resumen["clase"],
                                 marca=resumen["marca"], cod=r["cod_articulo"][:80],
@@ -116,11 +117,17 @@ async def subir(file: UploadFile = File(...), tipo: str | None = Form(default=No
                                 observaciones=str(r["observaciones"])[:500])
                     for r in filas.to_dict(orient="records")])
     if detectado == "compras_herramientas":
-        filas = arch.leer_compras(destino)
+        filas = arch.leer_compras(destino, nombre)
         db.add_all([CompraHerramienta(archivo_id=a.id, **r) for r in filas.to_dict(orient="records")])
     auditar(db, u, "archivo_subido", id=a.id, tipo=detectado, nombre=nombre)
     db.commit()
     return archivo_out(a, _nombres(db))
+
+
+def _desactivar_misma_clave(db, a: Archivo, tipo: str, clave: str) -> None:
+    for otro in db.query(Archivo).filter(Archivo.tipo == tipo, Archivo.id != a.id, Archivo.activo.is_(True)):
+        if (otro.resumen or {}).get("clave") == clave:
+            otro.activo = False
 
 
 class Cambio(BaseModel):
@@ -135,10 +142,8 @@ def cambiar(aid: int, d: Cambio, db: Session = Depends(get_db), u: Usuario = Dep
     if d.activo and a.tipo not in arch.MULTIPLES:
         for otro in db.query(Archivo).filter(Archivo.tipo == a.tipo, Archivo.id != a.id):
             otro.activo = False
-    if d.activo and a.tipo == "pedidos":
-        for otro in db.query(Archivo).filter(Archivo.tipo == "pedidos", Archivo.id != a.id):
-            if (otro.resumen or {}).get("clave") == (a.resumen or {}).get("clave"):
-                otro.activo = False
+    if d.activo and a.tipo in ("pedidos", "compras_herramientas") and (a.resumen or {}).get("clave"):
+        _desactivar_misma_clave(db, a, a.tipo, a.resumen["clave"])
     a.activo = d.activo
     auditar(db, u, "archivo_activado" if d.activo else "archivo_desactivado", id=aid)
     db.commit()

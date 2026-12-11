@@ -211,7 +211,8 @@ def _filas_corrida(db: Session, c: Corrida, estado: str) -> list[dict]:
                         "maquina": r.maquina if isinstance(r.maquina, str) else "",
                         "urgencia": str(r.urg).capitalize(), "sugerido": int(r.comprar), "cantidad": int(r.cantidad),
                         "fob": fob, "total": round(r.cantidad * fob, 2) if fob is not None else None,
-                        "estado": str(r.estado).capitalize(), "nota": r.nota or ""})
+                        "estado": "Fuera del límite" if getattr(r, "fuera_limite", False) else str(r.estado).capitalize(),
+                        "nota": r.nota or ""})
         return out
     for a in db.query(Ajuste).filter(Ajuste.corrida_id == c.id).order_by(Ajuste.cod):
         q = a.cantidad if a.cantidad is not None else (a.sugerido or 0)

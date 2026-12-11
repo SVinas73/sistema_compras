@@ -31,7 +31,7 @@ export function Segmentado<T extends string>({
             aria-selected={activo}
             onClick={() => onChange(o.valor)}
             className={cn(
-              "relative z-0 inline-flex items-center gap-1.5 rounded-[7px] font-medium transition-colors",
+              "relative z-0 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[7px] font-medium transition-colors",
               tamano === "sm" ? "h-6 px-2 text-[12px]" : "h-7 px-2.5 text-[12.5px]",
               activo ? "text-ink" : "text-ink-3 hover:text-ink-2",
             )}

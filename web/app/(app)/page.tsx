@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
-import { ArrowRight, Download, TriangleAlert, Upload, Database, ChevronRight, Target } from "lucide-react";
+import { ArrowRight, Download, TriangleAlert, Upload, Database, ChevronRight, Target, Container } from "lucide-react";
 import { api, type Tablero } from "@/lib/api";
 import { useSku, rutaFamilia } from "@/lib/navegacion";
 import { fechaHora, mesLargo, num, pct, usd } from "@/lib/format";
@@ -163,9 +163,35 @@ export default function TableroPagina() {
           </motion.div>
         )}
 
+        {(t.contenedores?.ajustados ?? 0) > 0 && (
+          <motion.div {...aparecer(0)} className="flex items-center gap-3 rounded-xl border border-accent/25 bg-accent-wash/60 px-4 py-2.5">
+            <Container className="size-4 shrink-0 text-accent-strong" />
+            <p className="flex-1 text-[12.5px] text-ink-2">
+              Llegan herramientas en contenedores: <b className="font-semibold text-ink">{num(t.contenedores!.ajustados)}</b> repuestos de esas máquinas suben su objetivo (
+              <span className="tnum">+{num(t.contenedores!.unidades_extra)}</span> u.). Lo principal sigue siendo lo que vendió cada repuesto.
+            </p>
+            <Link href="/herramientas" className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-accent-strong hover:underline">
+              Ver contenedores <ChevronRight className="size-3.5" />
+            </Link>
+          </motion.div>
+        )}
+
         {/* KPIs */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1.35fr)_repeat(3,minmax(0,1fr))]">
-          <Kpi label="Inversión sugerida" i={0} pie={<><span className="tnum">{num(k.skus)}</span> repuestos · <span className="tnum">{num(k.unidades)}</span> unidades</>}>
+          <Kpi
+            label="Inversión sugerida"
+            i={0}
+            pie={
+              <>
+                <span className="tnum">{num(k.skus)}</span> repuestos · <span className="tnum">{num(k.unidades)}</span> unidades
+                {t.limite?.limite != null && (
+                  <Link href="/orden" className="ml-1 rounded-full bg-surface-3 px-1.5 py-px text-[11px] font-medium text-ink-2 hover:text-ink" title={`${num(t.limite.fuera)} sugeridos quedan afuera (${usd(t.limite.usd_fuera)})`}>
+                    límite {num(t.limite.limite)} de {num(t.limite.sugeridas)}
+                  </Link>
+                )}
+              </>
+            }
+          >
             <Numero valor={k.inversion} formato={(v) => usd(v)} className="text-[44px] font-semibold leading-none tracking-[-0.035em]" />
           </Kpi>
           <Kpi label="Urgentes" i={1} pie="Críticos + altos: se agotan antes de que llegue el pedido">

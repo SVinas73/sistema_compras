@@ -22,14 +22,14 @@ import pandas as pd
 RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ))
 
-from src import config as cfg, pedidos as ped, pipeline, tamano  # noqa: E402
+from src import config as cfg, contenedores as cont, pedidos as ped, pipeline, tamano  # noqa: E402
 
-from . import archivos as arch  # noqa: E402
+from . import archivos as arch, compras  # noqa: E402
 from .almacen import almacen, clave_archivo, clave_corrida  # noqa: E402
 from .db import SessionLocal, crear_tablas  # noqa: E402
 from .fechas import fecha_local  # noqa: E402
 from .indice import construir as construir_indice  # noqa: E402
-from .models import Archivo, Corrida, Vector, ahora  # noqa: E402
+from .models import Archivo, Corrida, OrdenConfig, Vector, ahora  # noqa: E402
 from .settings import get_settings  # noqa: E402
 
 DESTINO = {"ventas": "raw", "maestro": "raw", "historico": "historico", "taller": "taller",
@@ -44,6 +44,7 @@ COLS_PANEL = [
     "ventas_ult_3m", "pred_3m", "pred_modelo_3m", "baseline_3m", "pred_esperada",
     "p80", "p90", "p95", "p80_3m", "p90_3m", "p95_3m", "objetivo", "tope", "stock_seguridad",
     "posicion", "stock_fisico", "en_camino", "pedido_semanal", "pedido_ref", "pendiente_entregar",
+    "herr_contenedor", "contenedor_ref", "factor_contenedor", "extra_contenedor",
     "necesidad", "alcance_meses",
     "prob_demanda", "tendencia", "tendencia_larga", "meses_desde_ultima_venta", "edad_meses",
     "tasa_actividad_12m", "pedidos_taller_3m", "factor_horizonte", "max_horizonte_historico",
@@ -67,6 +68,14 @@ def _armar_carpeta(db, corrida: Corrida, work: Path) -> list[dict]:
         nombre = f"{a.id:05d}_{Path(a.nombre).name}"
         shutil.copy2(src, work / DESTINO[a.tipo] / nombre)
         usados.append({"id": a.id, "tipo": a.tipo, "nombre": a.nombre})
+    # Contenedores de herramientas: ya están leídos en la base (una fila por
+    # herramienta). Se pasan como una tabla al pipeline (src/contenedores.py).
+    t = compras.tabla(db)
+    if not t.empty:
+        t.drop(columns=["archivo"]).to_csv(work / "contenedores" / "compras.csv", index=False)
+        for a in activos:
+            if a.tipo == "compras_herramientas":
+                usados.append({"id": a.id, "tipo": a.tipo, "nombre": a.nombre})
     if not any(u["tipo"] == "ventas" for u in usados):
         raise RuntimeError("No hay una planilla de ventas activa. Cargá una en «Datos».")
     # Foto del stock = día en que se subió la planilla de ventas más nueva: los
@@ -115,7 +124,9 @@ def _resumen(panel: pd.DataFrame, orden: pd.DataFrame, datos_hasta) -> dict:
         "por_clase": {k: {"skus": int(v.skus), "usd": float(v.usd)} for k, v in por_clase.iterrows()},
         "alertas_sin_stock": int((panel["alerta"] != "").sum()),
         "pedidos_semanales": ped.resumen(panel),
+        "contenedores": cont.resumen(panel),
         "datos_hasta": pd.Timestamp(datos_hasta).strftime("%Y-%m"),
+        "fecha_foto": str(cfg.FECHA_FOTO) if cfg.FECHA_FOTO else None,
     }
 
 
@@ -163,6 +174,19 @@ def marcar_fallo(corrida_id: int, motivo: str) -> None:
             c.estado, c.fin, c.error = "error", ahora(), motivo
             c.mensaje = motivo[:290]
             db.commit()
+
+
+def _heredar_limite(db, corrida_id: int) -> int | None:
+    """La corrida nueva sigue con el límite de artículos que el comprador eligió
+    en la anterior (es una preferencia; las decisiones línea por línea no pasan)."""
+    if db.get(OrdenConfig, corrida_id):
+        return None
+    prev = (db.query(OrdenConfig).filter(OrdenConfig.corrida_id < corrida_id)
+            .order_by(OrdenConfig.corrida_id.desc()).first())
+    if not prev or prev.limite is None:
+        return None
+    db.add(OrdenConfig(corrida_id=corrida_id, limite=prev.limite, criterio=prev.criterio, usuario_id=prev.usuario_id))
+    return prev.limite
 
 
 def ejecutar(corrida_id: int) -> None:
@@ -231,6 +255,9 @@ def ejecutar(corrida_id: int) -> None:
         corrida.estado, corrida.progreso, corrida.fase = "ok", 1.0, "listo"
         corrida.mensaje = "Corrida completa"
         corrida.fin = corrida.actualizada = ahora()
+        heredado = _heredar_limite(db, corrida_id)
+        if heredado:
+            anotar(f"La orden sigue limitada a {heredado} artículos, como la anterior")
         anotar("[100%] Corrida completa")
         db.commit()
         shutil.rmtree(carpeta / "work", ignore_errors=True)

@@ -93,19 +93,21 @@ export default function Login() {
   const quieto = useMovimientoReducido();
   return (
     <main className="grid min-h-dvh lg:grid-cols-[1.2fr_1fr]">
-      <section className="relative hidden overflow-hidden lg:block" aria-label="Cómo funciona el sistema">
+      <section className="relative hidden overflow-hidden border-r border-border lg:block" aria-label="Cómo funciona el sistema">
         <div className="absolute inset-0">
           <Presentacion quieto={quieto} />
         </div>
       </section>
 
-      <section className="relative flex flex-col px-6 py-8 sm:px-12">
-        <div className="flex items-center justify-end">
-          <Boton variante="fantasma" tamano="icono" onClick={() => cambiarTema()} aria-label="Cambiar tema">
+      <section className="relative flex flex-col overflow-hidden px-6 py-8 sm:px-12">
+        {/* luz suave del color de la marca detrás del formulario */}
+        <div aria-hidden className="pointer-events-none absolute left-1/2 top-[22%] size-[520px] -translate-x-1/2 rounded-full bg-[radial-gradient(circle,var(--accent-wash),transparent_62%)] blur-2xl" />
+        <div className="relative flex items-center justify-end">
+          <Boton variante="fantasma" tamano="icono" onClick={(e) => cambiarTema(undefined, e)} aria-label="Cambiar tema">
             {tema === "oscuro" ? <Sun className="size-4" /> : <Moon className="size-4" />}
           </Boton>
         </div>
-        <div className="mx-auto flex w-full max-w-[360px] flex-1 flex-col justify-center py-8">
+        <div className="relative mx-auto flex w-full max-w-[360px] flex-1 flex-col justify-center py-8">
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}>
             <div className="mb-9 flex justify-center">
               <SimboloCompleto className="h-44 sm:h-52" />
@@ -117,7 +119,7 @@ export default function Login() {
             </Suspense>
           </motion.div>
         </div>
-        <p className="text-center text-[12px] text-ink-3">INGCO · Sistema de compras · Cada acción queda registrada.</p>
+        <p className="relative text-center text-[12px] text-ink-3">INGCO · Sistema de compras · Cada acción queda registrada.</p>
       </section>
     </main>
   );

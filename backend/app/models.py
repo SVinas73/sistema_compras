@@ -82,6 +82,17 @@ class Ajuste(Base):
     actualizado: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, onupdate=ahora)
 
 
+class OrdenConfig(Base):
+    """Cuántos artículos lleva la orden de una corrida (None = todos los sugeridos)
+    y con qué criterio se eligen. Tabla aparte: create_all no agrega columnas."""
+    __tablename__ = "orden_config"
+    corrida_id: Mapped[int] = mapped_column(ForeignKey("corridas.id", ondelete="CASCADE"), primary_key=True)
+    limite: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    criterio: Mapped[str] = mapped_column(String(20), default="prioridad")
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    actualizado: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora, onupdate=ahora)
+
+
 class CompraHerramienta(Base):
     __tablename__ = "compras_herramientas"
     id: Mapped[int] = mapped_column(primary_key=True)
