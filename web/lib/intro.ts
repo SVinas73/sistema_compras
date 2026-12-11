@@ -26,8 +26,8 @@ var p=v.play();if(p&&p.catch)p.catch(function(){v.muted=true;var q=v.play();if(q
 
 export const INTRO_HTML = `<div id="sc-intro" aria-label="Presentación del sistema">
 <video id="sc-intro-video" playsinline preload="auto" disablepictureinpicture>
-<source src="/marca/portada.mp4" type="video/mp4">
-<source src="/marca/portada.webm" type="video/webm">
+<source src="/marca/portada2.mp4" type="video/mp4">
+<source src="/marca/portada2.webm" type="video/webm">
 </video>
 <button type="button" id="sc-intro-saltar">Saltar <span aria-hidden="true">→</span></button>
 </div><script>${SCRIPT}</script>`;
