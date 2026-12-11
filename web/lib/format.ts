@@ -44,6 +44,10 @@ export const mesLargo = (ym: string) => {
   return `${MESES_LARGOS[m - 1]} ${a}`;
 };
 
+/** "2026-11-29" → "29/11/2026" */
+export const fechaCorta = (ymd: string | null | undefined) =>
+  !ymd ? "" : ymd.length >= 10 ? `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}/${ymd.slice(0, 4)}` : ymd;
+
 export const bytes = (b: number) =>
   b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1024 ** 2).toFixed(1)} MB`;
 

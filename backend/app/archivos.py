@@ -6,7 +6,9 @@ Reconoce solo, por el CONTENIDO (no por el nombre), qué es cada archivo:
   maestro              maestro de artículos (código + nombre de herramientas)
   historico            reporte EDINTOR (hojas VENTAREP / CONSGAR / CONSPRE)
   taller               planilla "Solicitud de repuestos"
-  compras_herramientas compras de herramientas (transaccional o AMyyyymm)
+  compras_herramientas compras de herramientas: loading lists de contenedores
+                       («Loading list of IN141N container on NOV. 29 2026 for
+                       Uruguay INGCO»), formato transaccional o AMyyyymm
   pedidos              planilla semanal de pedido al proveedor: se reconoce por el
                        NOMBRE (REPINGCO10122026, NUEINGCO…, REPWAD…, NUEWAD…)
 """
@@ -20,7 +22,7 @@ import pandas as pd
 from .settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
-from src import pedidos as ped  # noqa: E402
+from src import contenedores as cont, pedidos as ped  # noqa: E402
 
 ETIQUETAS = {
     "ventas": "Ventas y stock de repuestos",
@@ -45,8 +47,7 @@ def _norm(s) -> str:
 
 def familia_de(cod: str) -> str:
     """ING_AC202411 -> AC202411 ; AC202411-SP-12 -> AC202411."""
-    c = re.sub(r"^[A-Z]{1,4}[-_]", "", str(cod).strip().upper())
-    return c.split("-SP-")[0]
+    return cont.familia_de(cod)
 
 
 def _engine(path: Path):
@@ -117,6 +118,9 @@ def analizar(path: Path, tipo_forzado: str | None = None, nombre: str | None = N
         if not info:
             raise ArchivoInvalido(MSJ_NOMBRE_PEDIDO)
         return "pedidos", _resumen_pedidos(path, info)
+    # Loading list de un contenedor de herramientas (por el nombre o el título)
+    if tipo_forzado in (None, "compras_herramientas") and cont.es_loading_list(path, nombre):
+        return "compras_herramientas", _resumen_loading(path, nombre)
     try:
         hojas = _hojas(path)
     except Exception as e:
@@ -159,7 +163,7 @@ def analizar(path: Path, tipo_forzado: str | None = None, nombre: str | None = N
                               "o un archivo de compras de herramientas.")
     resumen = {"ventas": _resumen_ventas, "maestro": _resumen_maestro,
                "historico": _resumen_historico, "taller": _resumen_taller,
-               "compras_herramientas": lambda p: _resumen_compras(p)}[tipo](path)
+               "compras_herramientas": lambda p: _resumen_compras(p, nombre)}[tipo](path)
     resumen["etiqueta"] = ETIQUETAS[tipo]
     return tipo, resumen
 
@@ -221,7 +225,28 @@ def _resumen_taller(path: Path) -> dict:
             "hasta": f.max().strftime("%Y-%m") if len(f) else None, "avisos": []}
 
 
-def _resumen_compras(path: Path) -> dict:
+def _resumen_loading(path: Path, nombre: str | None) -> dict:
+    try:
+        t, info = cont.leer(path, nombre)
+    except cont.LoadingListInvalida as e:
+        raise ArchivoInvalido(str(e)) from e
+    avisos = []
+    if not nombre or not cont.interpretar_nombre(nombre):
+        avisos.append("El nombre del archivo no dice el contenedor: se tomó del título de la planilla.")
+    if info.get("marca") is None:
+        avisos.append("No pude leer la marca (INGCO o WADFOW) del nombre ni del título.")
+    return {"etiqueta": ETIQUETAS["compras_herramientas"], "formato": "loading_list",
+            "contenedor": info["contenedor"], "fecha": info["fecha"].strftime("%Y-%m-%d"),
+            "marca": info["marca"], "clave": info["clave"],
+            "filas": int(len(t)), "herramientas": int(t["cod_herramienta"].nunique()),
+            "unidades": float(t["cantidad"].sum()),
+            "desde": info["fecha"].strftime("%Y-%m"), "hasta": info["fecha"].strftime("%Y-%m"),
+            "avisos": avisos}
+
+
+def _resumen_compras(path: Path, nombre: str | None = None) -> dict:
+    if cont.es_loading_list(path, nombre):
+        return _resumen_loading(path, nombre)
     filas = leer_compras(path)
     meses = sorted(filas["mes"].unique())
     return {"filas": int(len(filas)), "herramientas": int(filas["cod_herramienta"].nunique()),
@@ -263,10 +288,16 @@ def leer_maestro(path: Path) -> pd.DataFrame:
     return out.drop_duplicates("familia")
 
 
-def leer_compras(path: Path) -> pd.DataFrame:
+def leer_compras(path: Path, nombre: str | None = None) -> pd.DataFrame:
     """Normaliza un archivo de compras de herramientas a filas
-    (cod_herramienta, familia, nombre, mes, cantidad). Acepta formato
+    (cod_herramienta, familia, nombre, mes, cantidad). Acepta loading lists de
+    contenedores (Item No. + Qty; el mes es el del contenedor), formato
     transaccional (fecha, código, cantidad) o ancho (columnas AMyyyymm)."""
+    if cont.es_loading_list(path, nombre):
+        t, info = cont.leer(path, nombre)
+        return pd.DataFrame({"cod_herramienta": t["cod_herramienta"], "familia": t["familia"],
+                             "nombre": t["nombre"], "mes": info["fecha"].strftime("%Y-%m"),
+                             "cantidad": t["cantidad"].astype(float)})
     raw = _leer(path, header=None)
     df = _con_encabezado(raw, {"cod articulo", "codigo", "cod", "articulo", "cantidad",
                                "fecha", "descripcion", "sku", "herramienta"})
@@ -309,10 +340,32 @@ def plantilla_compras(destino: Path) -> Path:
         pd.DataFrame(columns=["Fecha", "Código", "Descripción", "Cantidad"]).to_excel(
             xw, sheet_name="Compras", index=False)
         pd.DataFrame({"Instrucciones": [
-            "Una fila por compra (o por herramienta y mes).",
+            "Lo más simple: subí la loading list del contenedor tal cual llega "
+            "(«Loading list of IN141N container on NOV. 29 2026 for Uruguay INGCO.xlsx»).",
+            "Si no, una fila por compra (o por herramienta y mes).",
             "Fecha: cualquier día del mes de la compra (dd/mm/aaaa).",
             "Código: el código de la herramienta, con o sin prefijo de marca (ING_AC202411 o AC202411).",
             "Cantidad: unidades compradas.",
             "También se acepta la exportación del ERP con columnas de meses AMyyyymm.",
         ]}).to_excel(xw, sheet_name="Instrucciones", index=False)
     return destino
+
+
+def sin_procesar(corrida, activos) -> tuple[list, set]:
+    """(archivos activos que la corrida no usó, ids que usó y ya no están activos).
+
+    Se compara por id y además por fecha: SQLite reutiliza el id de un archivo
+    borrado, así que uno subido después de que arrancó la corrida cuenta como
+    nuevo aunque tenga el mismo número."""
+    if corrida is None:
+        return list(activos), set()
+    usados = {a["id"] for a in (corrida.archivos or [])}
+    desde = corrida.inicio or corrida.creada
+
+    def _naive(d):
+        return d.replace(tzinfo=None) if d is not None and d.tzinfo else d
+
+    corte = _naive(desde)
+    nuevos = [a for a in activos if a.id not in usados or (corte is not None and a.subido is not None and _naive(a.subido) > corte)]
+    quitados = usados - {a.id for a in activos}
+    return nuevos, quitados

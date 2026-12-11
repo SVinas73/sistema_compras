@@ -3,14 +3,13 @@ from datetime import date
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import resultados as R
+from .. import compras as CH, resultados as R
 from ..db import get_db
 from ..deps import usuario_actual
-from ..models import Archivo, CompraHerramienta, Corrida
-from .orden import filas_orden
+from ..models import Archivo, Corrida
+from .orden import filas_orden, info_limite
 
 router = APIRouter(tags=["tablero"])
 
@@ -78,7 +77,8 @@ def tablero(db: Session = Depends(get_db), _=Depends(usuario_actual)):
                  "ventas_3m": float(r.ventas_ult_3m),
                  "alcance": None if pd.isna(r.alcance_meses) or np.isinf(r.alcance_meses) else float(r.alcance_meses)}
                 for r in top.itertuples()]
-    hay_compras = db.query(func.count(CompraHerramienta.id)).scalar() > 0
+    hay_compras = CH.activas(db, Archivo.id).first() is not None
+    cont = (c.resumen or {}).get("contenedores") or {}
     return {
         "vacio": False, "corrida_id": c.id, "corrida_fin": c.fin.isoformat() if c.fin else None,
         "en_curso": en_curso.id if en_curso else None, "frescura": frescura(c.datos_hasta),
@@ -101,4 +101,9 @@ def tablero(db: Session = Depends(get_db), _=Depends(usuario_actual)):
         "urgentes": urgentes,
         "decisiones": {k: int(decisiones.get(k, 0)) for k in ("pendiente", "aprobado", "descartado")},
         "hay_compras_herramientas": hay_compras,
+        # Límite de artículos de la orden (None = todos los sugeridos)
+        "limite": info_limite(db, c.id, p),
+        # Repuestos cuyo objetivo subió por herramientas que llegan en contenedores
+        "contenedores": {"repuestos": int(cont.get("repuestos", 0)), "ajustados": int(cont.get("ajustados", 0)),
+                         "unidades_extra": float(cont.get("unidades_extra", 0.0))},
     }

@@ -78,6 +78,16 @@ export interface CorridaResumen {
   iniciada_por: string | null;
   precision: number | null;
   log?: string;
+  /** Totales con el límite de artículos aplicado (null si esa orden no tiene límite). */
+  orden_limitada?: TotalesLimite | null;
+}
+
+export interface TotalesLimite {
+  limite: number;
+  sugeridas: number;
+  lineas: number;
+  unidades: number;
+  usd: number;
 }
 
 export interface Tablero {
@@ -110,6 +120,10 @@ export interface Tablero {
   decisiones?: Record<Estado, number>;
   urgentes?: { cod: string; nom: string | null; maquina: string | null; urgencia: Urgencia; cantidad: number; inversion: number; stock: number; ventas_3m: number; alcance: number | null }[];
   hay_compras_herramientas?: boolean;
+  /** Límite de artículos de la orden */
+  limite?: LimiteOrden;
+  /** Repuestos cuyo objetivo subió por herramientas en contenedores */
+  contenedores?: { repuestos: number; ajustados: number; unidades_extra: number };
 }
 
 export interface FilaOrden {
@@ -158,6 +172,21 @@ export interface Orden {
   completa?: boolean;
   /** Códigos que no se piden porque ya están en las planillas semanales */
   cubiertos?: { cod: string; nom: string; ya_pedido: number; ref: string; stock: number; objetivo: number }[];
+  /** Límite de artículos elegido por el comprador */
+  limite?: LimiteOrden;
+  /** Sugeridos que quedaron fuera del límite (ordenados por el criterio) */
+  fuera_limite?: { cod: string; nom: string; urgencia: Urgencia; sugerido: number; fob: number | null; ventas_3m: number; alcance: number | null }[];
+}
+
+export interface LimiteOrden {
+  /** null = todos los sugeridos */
+  limite: number | null;
+  criterio: "prioridad" | "ventas" | "valor";
+  criterios: Record<string, string>;
+  /** Líneas que sugiere el modelo (sin las descartadas) */
+  sugeridas: number;
+  fuera: number;
+  usd_fuera: number;
 }
 
 export interface OrdenHistorica {
@@ -167,6 +196,8 @@ export interface OrdenHistorica {
   fecha: string;
   por: string | null;
   sugerido: { lineas: number; unidades: number; usd: number };
+  /** Lo que lleva la orden con el límite de artículos (null si no tiene límite). */
+  con_limite?: TotalesLimite | null;
   aprobado: { lineas: number; unidades: number; usd: number; usd_completo: boolean };
   descartadas: number;
   ultima_decision: string | null;
@@ -202,6 +233,10 @@ export interface Articulo {
   /** Planillas semanales (REPINGCO…) donde aparece el código */
   pedidos_semanales?: { fecha: string; planilla: string; clase: "REP" | "NUE"; marca: string; cantidad: number; observaciones: string }[];
   ya_pedido?: { unidades: number | null; detalle: string };
+  /** Contenedores (loading lists) donde viene la herramienta de este repuesto */
+  contenedores?: { contenedor: string; fecha: string; marca: string; cantidad: number; herramienta: string; nombre: string }[];
+  /** Ajuste por contenedores aplicado en la corrida (unidades de la herramienta y extra al objetivo) */
+  contenedor?: { unidades: number | null; extra: number | null; detalle: string };
 }
 
 export interface ReporteColumna {
@@ -257,7 +292,27 @@ export interface Herramientas {
     herr12: number | null;
     herr_prev: number | null;
     repuestos_por_herramienta: number | null;
+    /** Unidades en contenedores recientes o que vienen */
+    en_contenedor?: number | null;
+    proximo?: string | null;
+    /** Repuestos de la máquina cuyo objetivo subió por los contenedores */
+    ajustados?: number;
+    extra_u?: number;
   }[];
+  contenedores?: {
+    archivo_id: number;
+    contenedor: string;
+    fecha: string;
+    marca: string;
+    archivo: string;
+    herramientas: number;
+    unidades: number;
+    con_repuestos: number;
+    vigente: boolean;
+  }[];
+  sin_repuestos?: { cod: string; nombre: string; cantidad: number; contenedor: string }[];
+  ventana_meses?: number;
+  tope_pct?: number;
 }
 
 export interface ArchivoInfo {
@@ -274,7 +329,7 @@ export interface ArchivoInfo {
 
 export interface Archivos {
   archivos: ArchivoInfo[];
-  tipos: { tipo: string; etiqueta: string; multiple: boolean; obligatorio: boolean; activos: number }[];
+  tipos: { tipo: string; etiqueta: string; multiple: boolean; obligatorio: boolean; activos: number; total: number }[];
   cambios_sin_procesar: boolean;
   /** Dónde corre «Procesar»: en el servidor o en GitHub Actions */
   ejecutor?: "local" | "github";
@@ -293,3 +348,16 @@ export type ResultadoBusqueda =
       urgencia: Urgencia;
       stock: number;
     };
+
+export interface Aviso {
+  id: string;
+  nivel: "critico" | "atencion" | "info";
+  titulo: string;
+  texto: string;
+  accion: { href: string; label: string } | null;
+}
+
+export interface Avisos {
+  avisos: Aviso[];
+  cuenta: Record<Aviso["nivel"], number>;
+}

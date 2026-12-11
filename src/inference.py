@@ -11,7 +11,7 @@ el comprador entienda POR QUÉ el sistema recomienda cada compra.
 import numpy as np
 import pandas as pd
 
-from . import backtest, config, pedidos
+from . import backtest, config, contenedores, pedidos
 
 
 def run(ult: pd.DataFrame, modelos):
@@ -66,6 +66,9 @@ def run(ult: pd.DataFrame, modelos):
     # mejor ventana reciente y alta, así que el tope no lo limita.
     tope = (ult["max_horizonte_historico"] * config.TOPE_FACTOR).fillna(np.inf)
     ult["objetivo"] = np.minimum(ult["objetivo"], tope.clip(lower=1))
+    # Dato extra: herramientas que llegan en contenedores (loading lists) suben
+    # un poco el objetivo de SUS repuestos que se venden con regularidad.
+    ult = contenedores.aplicar(ult, contenedores.cargar(), fecha_foto=config.FECHA_FOTO)
     ult["stock_seguridad"] = (ult["objetivo"] - ult["pred_esperada"]).clip(0).round(1)
 
     # --- Pedidos semanales ya hechos que el ERP todavía no muestra en camino ---
@@ -146,7 +149,8 @@ def run(ult: pd.DataFrame, modelos):
             "ventas_ult_3m", "pred_esperada", "objetivo", "stock_seguridad",
             "posicion", "stock_fisico", "en_camino", "pedido_semanal", "pendiente_entregar",
             "alcance_meses", "prob_demanda", "tendencia", "pedidos_taller_3m",
-            "meses_desde_ultima_venta", "Fob", "pedido_ref"]
+            "meses_desde_ultima_venta", "Fob", "pedido_ref", "herr_contenedor", "contenedor_ref",
+            "extra_contenedor"]
     salida = config.RUTA_PROCESSED / "orden_de_compra.csv"
     orden[cols].round(1).to_csv(salida, index=False)
 

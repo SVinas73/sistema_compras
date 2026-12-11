@@ -17,10 +17,11 @@ import {
   CircleX,
   ChevronRight,
   History,
+  FolderOpen,
 } from "lucide-react";
 import { api, ApiError, type ArchivoInfo, type Archivos, type CorridaResumen } from "@/lib/api";
 import { usePuedeEditar } from "@/lib/hooks";
-import { bytes, duracion, fechaHora, haceCuanto, mesCorto, num, pct, usd, cuenta } from "@/lib/format";
+import { duracion, fechaCorta, fechaHora, mesCorto, num, pct, usd, cuenta } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { Encabezado, Pagina } from "@/components/shell/encabezado";
 import { Boton } from "@/components/ui/button";
@@ -28,6 +29,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Pill } from "@/components/ui/badges";
 import { Dialogo } from "@/components/ui/dialogo";
 import { JuegoCarrito } from "@/components/juego/carrito";
+import { PanelArchivos, detalleArchivo } from "@/components/datos/panel-archivos";
 
 const FASES = [
   { id: "preparacion", label: "Preparar archivos", desde: 0 },
@@ -45,7 +47,8 @@ const DESCRIPCION: Record<string, string> = {
   maestro: "Qué máquina es cada familia: código y nombre de las herramientas (hoja «Grilla»).",
   historico: "Ventas de repuestos de años anteriores (EDINTOR) para alargar la historia del pronóstico.",
   taller: "Pedidos de repuestos del taller (señal temprana de demanda).",
-  compras_herramientas: "Herramientas compradas por mes. Sólo de contexto.",
+  compras_herramientas:
+    "Loading list de cada contenedor (Item No. + Qty). El nombre dice contenedor, fecha y marca. Suben un poco la compra de los repuestos de esas máquinas que se venden seguido.",
   pedidos:
     "Lo que pediste cada semana. Nombre: REPINGCO / NUEINGCO / REPWAD / NUEWAD + fecha (ej. REPINGCO10122026). Si un código no figura en camino, el sistema mira acá antes de volver a pedirlo.",
 };
@@ -53,22 +56,9 @@ const DESCRIPCION: Record<string, string> = {
 /** Qué pasa al subir otro archivo del mismo tipo */
 const AL_SUBIR: Record<string, string> = {
   ventas: "Se suman: si un mes está en dos, gana el más nuevo. El stock sale siempre del más nuevo.",
-  compras_herramientas: "Se suman todos los archivos activos.",
+  compras_herramientas: "Quedan todos como historial. Si volvés a subir el mismo contenedor, reemplaza solo a ese.",
   pedidos: "Se suman todas. Si volvés a subir la misma planilla (mismo nombre y fecha), reemplaza a la anterior.",
 };
-
-/** Fecha corta de una planilla de pedido (AAAA-MM-DD → DD/MM/AAAA) */
-function fechaPedido(f?: unknown) {
-  const s = String(f ?? "");
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : "";
-}
-
-/** Período que cubre un archivo, para mostrar en tarjetas y tabla */
-function periodoArchivo(x: ArchivoInfo) {
-  if (x.tipo === "pedidos") return fechaPedido(x.resumen?.fecha);
-  const r = x.resumen ?? {};
-  return r.desde && r.hasta ? `${mesCorto(String(r.desde))} → ${mesCorto(String(r.hasta))}` : "";
-}
 
 interface Subida {
   id: string;
@@ -113,8 +103,8 @@ function ZonaCarga({ puede }: { puede: boolean }) {
       setSubidas((s): Subida[] => [{ id, nombre: file.name, progreso: 0, estado: "subiendo" as const }, ...s].slice(0, 6));
       try {
         const a = await subirArchivo(file, (p) => setSubidas((s) => s.map((x) => (x.id === id ? { ...x, progreso: p } : x))));
-        const per = periodoArchivo(a);
-        const rango = per ? ` · ${a.tipo === "pedidos" ? `${a.resumen?.clase_nombre} ${a.resumen?.marca} del ` : ""}${per}` : "";
+        const det = detalleArchivo(a);
+        const rango = det ? ` · ${det}` : "";
         const r = a.resumen ?? {};
         setSubidas((s) => s.map((x) => (x.id === id ? { ...x, progreso: 1, estado: "ok", mensaje: `${a.etiqueta}${rango}` } : x)));
         toast.success(`Detectado: ${a.etiqueta}`, { description: `${file.name}${rango}` });
@@ -126,6 +116,7 @@ function ZonaCarga({ puede }: { puede: boolean }) {
       }
     }
     qc.invalidateQueries({ queryKey: ["archivos"] });
+    qc.invalidateQueries({ queryKey: ["avisos"] });
   }
 
   return (
@@ -166,6 +157,9 @@ function ZonaCarga({ puede }: { puede: boolean }) {
           Pedidos de la semana: nombralos <span className="font-mono text-ink-2">REPINGCO10122026</span>, <span className="font-mono text-ink-2">NUEINGCO…</span>, <span className="font-mono text-ink-2">REPWAD…</span> o{" "}
           <span className="font-mono text-ink-2">NUEWAD…</span>
         </p>
+        <p className="mt-0.5 text-[12px] text-ink-3">
+          Contenedores: subí la loading list tal cual (<span className="font-mono text-ink-2">Loading list of IN141N container on NOV. 29 2026…</span>)
+        </p>
         <input ref={input} type="file" multiple accept=".xls,.xlsx,.csv" className="hidden" onChange={(e) => e.target.files && procesar(e.target.files)} />
       </div>
       <AnimatePresence initial={false}>
@@ -193,23 +187,6 @@ function ZonaCarga({ puede }: { puede: boolean }) {
         ))}
       </AnimatePresence>
     </div>
-  );
-}
-
-function Interruptor({ activo, onChange, deshabilitado }: { activo: boolean; onChange: (v: boolean) => void; deshabilitado?: boolean }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={activo}
-      disabled={deshabilitado}
-      onClick={(e) => {
-        e.stopPropagation();
-        onChange(!activo);
-      }}
-      className={cn("relative h-[18px] w-8 shrink-0 rounded-full transition-colors disabled:opacity-50", activo ? "bg-accent" : "bg-border-strong")}
-    >
-      <motion.span layout transition={{ type: "spring", stiffness: 700, damping: 40 }} className={cn("absolute top-[2px] size-[14px] rounded-full bg-white shadow-sm", activo ? "right-[2px]" : "left-[2px]")} />
-    </button>
   );
 }
 
@@ -290,6 +267,8 @@ export default function DatosPagina() {
   const qc = useQueryClient();
   const puede = usePuedeEditar();
   const [borrar, setBorrar] = useState<ArchivoInfo | null>(null);
+  /** Panel de archivos: undefined = cerrado, null = todos, "tipo" = solo ese tipo */
+  const [panel, setPanel] = useState<string | null | undefined>(undefined);
   const [verCorrida, setVerCorrida] = useState<number | null>(null);
   const [juego, setJuego] = useState<{ id: number; cerrado: boolean } | null>(null);
   const { data: a } = useQuery({ queryKey: ["archivos"], queryFn: () => api<Archivos>("/archivos") });
@@ -334,6 +313,7 @@ export default function DatosPagina() {
             : "Tarda un par de minutos. Podés seguir usando el sistema.",
       });
       qc.invalidateQueries({ queryKey: ["corridas"] });
+      qc.invalidateQueries({ queryKey: ["avisos"] });
     },
     onError: (e) => {
       toast.error(e instanceof ApiError ? e.message : "No se pudo iniciar");
@@ -342,7 +322,10 @@ export default function DatosPagina() {
   });
   const activar = useMutation({
     mutationFn: ({ id, activo }: { id: number; activo: boolean }) => api(`/archivos/${id}`, { method: "PATCH", json: { activo } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["archivos"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["archivos"] });
+      qc.invalidateQueries({ queryKey: ["avisos"] });
+    },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo cambiar"),
   });
   const eliminar = useMutation({
@@ -351,6 +334,7 @@ export default function DatosPagina() {
       toast.success("Archivo eliminado");
       setBorrar(null);
       qc.invalidateQueries({ queryKey: ["archivos"] });
+      qc.invalidateQueries({ queryKey: ["avisos"] });
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo eliminar"),
   });
@@ -383,7 +367,7 @@ export default function DatosPagina() {
               const fechas = t.tipo === "pedidos" ? activos.map((x) => String(x.resumen?.fecha ?? "")).filter(Boolean).sort() : [];
               const desde = (t.tipo === "pedidos" ? fechas[0] : activos.map((x) => x.resumen?.desde).filter(Boolean).sort()[0]) as string | undefined;
               const hasta = (t.tipo === "pedidos" ? fechas.at(-1) : activos.map((x) => x.resumen?.hasta).filter(Boolean).sort().at(-1)) as string | undefined;
-              const fmt = (v: string) => (t.tipo === "pedidos" ? fechaPedido(v).slice(0, 5) : mesCorto(v));
+              const fmt = (v: string) => (t.tipo === "pedidos" ? fechaCorta(v).slice(0, 5) : mesCorto(v));
               return (
                 <div key={t.tipo} className={cn("card p-4", t.obligatorio && !t.activos && "border-warning/50")}>
                   <div className="flex items-start justify-between gap-2">
@@ -400,17 +384,45 @@ export default function DatosPagina() {
                     <span className="font-medium text-ink-2">{t.multiple ? "Varios a la vez." : "Uno a la vez."}</span>{" "}
                     {AL_SUBIR[t.tipo] ?? "Al subir uno nuevo, reemplaza al anterior (el viejo queda guardado e inactivo)."}
                   </p>
-                  <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-[12px]">
-                    <span className="text-ink-2">{t.activos ? `${t.activos} activo${t.activos > 1 ? "s" : ""}` : "Sin cargar"}</span>
-                    {desde && hasta && (
-                      <span className="tnum text-ink-3">
-                        {fmt(desde)} → <span className="font-medium text-ink">{fmt(hasta)}</span>
-                      </span>
+                  <div className="mt-3 border-t border-border pt-2.5 text-[12px]">
+                    {activos.length ? (
+                      <div className="flex items-center gap-2">
+                        <FileSpreadsheet className="size-3.5 shrink-0 text-good" />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink" title={activos.map((x) => x.nombre).join("\n")}>
+                          {activos[0].nombre}
+                        </span>
+                        {(activos.length > 1 || t.total > activos.length) && (
+                          <button
+                            onClick={() => setPanel(t.tipo)}
+                            className="shrink-0 rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-ink-2 transition-colors hover:border-accent/50 hover:text-accent-strong"
+                          >
+                            {activos.length > 1 ? `+${activos.length - 1} · ver más` : "ver historial"}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-ink-3">Sin cargar</span>
+                        {t.total > 0 && (
+                          <button onClick={() => setPanel(t.tipo)} className="rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-ink-2 hover:border-accent/50 hover:text-accent-strong">
+                            {cuenta(t.total, "inactivo")}
+                          </button>
+                        )}
+                      </div>
                     )}
-                    {t.tipo === "compras_herramientas" && (
-                      <a href="/api/archivos/plantilla/compras_herramientas" className="inline-flex items-center gap-1 font-medium text-accent-strong hover:underline">
-                        <Download className="size-3" /> Plantilla
-                      </a>
+                    {(activos.length > 0 || t.tipo === "compras_herramientas") && (
+                      <div className="mt-1 flex items-center justify-between gap-2 pl-[22px] text-[11.5px] text-ink-3">
+                        <span className="truncate">{activos.length ? (activos.length > 1 ? `${activos.length} activos` : detalleArchivo(activos[0])) : ""}</span>
+                        {desde && hasta && activos.length > 1 ? (
+                          <span className="tnum shrink-0">
+                            {fmt(desde)} → <span className="font-medium text-ink-2">{fmt(hasta)}</span>
+                          </span>
+                        ) : t.tipo === "compras_herramientas" ? (
+                          <a href="/api/archivos/plantilla/compras_herramientas" className="inline-flex shrink-0 items-center gap-1 font-medium text-accent-strong hover:underline">
+                            <Download className="size-3" /> Plantilla
+                          </a>
+                        ) : null}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -418,57 +430,38 @@ export default function DatosPagina() {
             })}
           </div>
 
-          <Card>
-            <CardHeader titulo="Archivos cargados" sub="Desactivá un archivo para que la próxima corrida no lo use, sin borrarlo." />
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-[13px]">
-                <thead>
-                  <tr className="border-y border-border bg-surface-2 text-left text-[11.5px] text-ink-3">
-                    <th className="px-5 py-2 font-medium">Archivo</th>
-                    <th className="px-3 py-2 font-medium">Tipo</th>
-                    <th className="px-3 py-2 font-medium">Período</th>
-                    <th className="px-3 py-2 font-medium">Subido</th>
-                    <th className="px-3 py-2 pr-5 font-medium">Activo</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(a?.archivos ?? []).map((x) => (
-                    <tr key={x.id} className={cn("border-b border-border last:border-0", !x.activo && "text-ink-3")}>
-                      <td className="max-w-[260px] px-5 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <FileSpreadsheet className={cn("size-4 shrink-0", x.activo ? "text-good" : "text-ink-3")} />
-                          <span className="truncate font-medium">{x.nombre}</span>
-                        </div>
-                        <div className="tnum pl-6 text-[11.5px] text-ink-3">
-                          {bytes(x.bytes)}
-                          {x.resumen?.filas != null && ` · ${cuenta(Number(x.resumen.filas), "fila")}`}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 text-ink-2">{x.etiqueta}</td>
-                      <td className="tnum whitespace-nowrap px-3 py-2.5 text-ink-2">{periodoArchivo(x) || "—"}</td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-ink-2">
-                        <div>{haceCuanto(x.subido)}</div>
-                        <div className="text-[11.5px] text-ink-3">{x.subido_por ?? "importado"}</div>
-                      </td>
-                      <td className="px-3 py-2.5 pr-5">
-                        <div className="flex items-center gap-1">
-                          <Interruptor activo={x.activo} deshabilitado={!puede} onChange={(v) => activar.mutate({ id: x.id, activo: v })} />
-                          <a href={`/api/archivos/${x.id}/descargar`} download className="ml-1 rounded-md p-1.5 text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label={`Descargar ${x.nombre}`} title="Descargar">
-                            <Download className="size-3.5" />
-                          </a>
-                          {puede && (
-                            <button onClick={() => setBorrar(x)} className="rounded-md p-1.5 text-ink-3 hover:bg-critical-wash hover:text-critical" aria-label={`Eliminar ${x.nombre}`}>
-                              <Trash2 className="size-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
+          {(() => {
+            const todos = a?.archivos ?? [];
+            const activosN = todos.filter((x) => x.activo).length;
+            const conAvisos = todos.filter((x) => x.activo && (x.resumen?.avisos?.length ?? 0) > 0).length;
+            return (
+              <button
+                onClick={() => setPanel(null)}
+                disabled={!todos.length}
+                className="card group flex w-full items-center gap-4 p-4 text-left transition-[border-color,box-shadow] hover:border-accent/40 hover:shadow-pop disabled:pointer-events-none disabled:opacity-60"
+              >
+                <span className="relative grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-surface-2 text-ink-2">
+                  <FolderOpen className="size-[18px]" />
+                  {todos.length > 0 && (
+                    <span className="tnum absolute -right-1.5 -top-1.5 min-w-[18px] rounded-full bg-accent px-1 text-center text-[10.5px] font-semibold leading-[18px] text-white">
+                      {todos.length > 99 ? "99+" : todos.length}
+                    </span>
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13.5px] font-semibold">Archivos cargados</span>
+                  <span className="block truncate text-[12px] text-ink-3">
+                    {todos.length
+                      ? `${cuenta(todos.length, "archivo")} · ${cuenta(activosN, "activo")}${conAvisos ? ` · ${cuenta(conAvisos, "con aviso", "con avisos")}` : ""} · bajar, activar o eliminar`
+                      : "Todavía no subiste nada"}
+                  </span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-accent-strong">
+                  Ver todos <ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+                </span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* columna derecha: procesar + historial */}
@@ -545,8 +538,10 @@ export default function DatosPagina() {
                       </span>
                       {c.estado === "ok" && c.resumen && (
                         <span className="text-right">
-                          <span className="tnum block text-[12.5px] font-medium">{usd(Number(c.resumen.inversion_usd))}</span>
-                          <span className="tnum block text-[11.5px] text-ink-3">{c.precision != null ? `WAPE ${pct(c.precision, 1)}` : ""}</span>
+                          <span className="tnum block text-[12.5px] font-medium">{usd(c.orden_limitada ? c.orden_limitada.usd : Number(c.resumen.inversion_usd))}</span>
+                          <span className="tnum block text-[11.5px] text-ink-3">
+                            {c.orden_limitada ? `límite ${num(c.orden_limitada.limite)} de ${num(c.orden_limitada.sugeridas)}` : c.precision != null ? `WAPE ${pct(c.precision, 1)}` : ""}
+                          </span>
                         </span>
                       )}
                       <ChevronRight className="size-3.5 text-ink-3 opacity-0 group-hover:opacity-100" />
@@ -563,6 +558,16 @@ export default function DatosPagina() {
           </Card>
         </div>
       </div>
+
+      <PanelArchivos
+        abierto={panel !== undefined}
+        tipoInicial={panel ?? null}
+        datos={a}
+        puede={puede}
+        onCerrar={() => !borrar && setPanel(undefined)}
+        onActivar={(id, activo) => activar.mutate({ id, activo })}
+        onBorrar={setBorrar}
+      />
 
       <Dialogo
         abierto={!!borrar}

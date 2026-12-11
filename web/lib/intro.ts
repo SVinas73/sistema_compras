@@ -13,7 +13,7 @@ function cerrar(){if(fin)return;fin=true;clearTimeout(t);
 try{sessionStorage.setItem('sc-intro','1')}catch(e){}
 r.classList.add('sc-intro-fuera');document.documentElement.classList.remove('sc-intro-activo');
 try{window.dispatchEvent(new Event('sc-intro-fin'))}catch(e){}
-setTimeout(function(){try{v.pause()}catch(e){}r.remove()},650)}
+setTimeout(function(){try{v.pause()}catch(e){}r.remove()},900)}
 document.getElementById('sc-intro-saltar').onclick=cerrar;
 r.addEventListener('click',function(e){if(e.target===r)cerrar()});
 document.addEventListener('keydown',function k(e){if(e.key==='Escape'||e.key==='Enter'||e.key===' '){document.removeEventListener('keydown',k);cerrar()}});
@@ -26,8 +26,8 @@ var p=v.play();if(p&&p.catch)p.catch(function(){v.muted=true;var q=v.play();if(q
 
 export const INTRO_HTML = `<div id="sc-intro" aria-label="Presentación del sistema">
 <video id="sc-intro-video" playsinline preload="auto" disablepictureinpicture>
-<source src="/marca/portada.mp4" type="video/mp4">
-<source src="/marca/portada.webm" type="video/webm">
+<source src="/marca/portada2.mp4" type="video/mp4">
+<source src="/marca/portada2.webm" type="video/webm">
 </video>
 <button type="button" id="sc-intro-saltar">Saltar <span aria-hidden="true">→</span></button>
 </div><script>${SCRIPT}</script>`;

@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .db import crear_tablas
-from .routers import archivos, articulos, auth, corridas, modelo, orden, reportes, tablero, usuarios
+from .routers import archivos, articulos, auth, avisos, corridas, modelo, orden, reportes, tablero, usuarios
 from .settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
@@ -75,7 +75,7 @@ async def _error(request: Request, exc: Exception):
 
 
 for r in (auth.router, usuarios.router, archivos.router, corridas.router, tablero.router, orden.router,
-          articulos.router, modelo.router, reportes.router):
+          articulos.router, modelo.router, reportes.router, avisos.router):
     app.include_router(r, prefix="/api")
 
 try:

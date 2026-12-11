@@ -131,8 +131,10 @@ function Lista({ ordenes }: { ordenes: OrdenHistorica[] }) {
                     </td>
                     <td className="px-3 py-3 capitalize text-ink-2">{mesLargo(o.datos_hasta)}</td>
                     <td className="tnum px-3 py-3 text-right">
-                      <div className="font-medium">{usd(o.sugerido.usd)}</div>
-                      <div className="text-[11.5px] text-ink-3">{num(o.sugerido.lineas)} líneas</div>
+                      <div className="font-medium">{usd(o.con_limite ? o.con_limite.usd : o.sugerido.usd)}</div>
+                      <div className="text-[11.5px] text-ink-3">
+                        {o.con_limite ? `${num(o.con_limite.lineas)} de ${num(o.con_limite.sugeridas)} líneas (límite)` : `${num(o.sugerido.lineas)} líneas`}
+                      </div>
                     </td>
                     <td className="tnum px-3 py-3 text-right">
                       {o.aprobado.lineas ? (
@@ -291,7 +293,9 @@ function Detalle({ id, resumen }: { id: number; resumen?: OrdenHistorica }) {
           <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
             {[
               { l: "Aprobado", v: usd(tAprob.usd), p: `${num(cuenta.aprobado)} líneas · ${num(tAprob.unidades)} unidades` },
-              { l: "Sugerido por el sistema", v: resumen ? usd(resumen.sugerido.usd) : "—", p: resumen ? `${num(resumen.sugerido.lineas)} líneas` : "" },
+              resumen?.con_limite
+                ? { l: "Sugerido con el límite", v: usd(resumen.con_limite.usd), p: `${num(resumen.con_limite.lineas)} de ${num(resumen.con_limite.sugeridas)} líneas · el modelo sugería ${usd(resumen.sugerido.usd)}` }
+                : { l: "Sugerido por el sistema", v: resumen ? usd(resumen.sugerido.usd) : "—", p: resumen ? `${num(resumen.sugerido.lineas)} líneas` : "" },
               { l: "Descartadas", v: num(cuenta.descartado), p: "Líneas que se decidió no pedir" },
               { l: "Sin decidir", v: num(cuenta.pendiente), p: o.editable ? "Todavía se pueden revisar en la orden" : "Quedaron pendientes" },
             ].map((t, i) => (

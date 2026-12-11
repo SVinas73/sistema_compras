@@ -1,6 +1,7 @@
 "use client";
 // Minijuego para la espera del procesamiento: el carrito del símbolo corre por el
-// depósito y salta cajas y engranajes (estilo «dinosaurio sin conexión»).
+// depósito y salta cajas, engranajes y drones (estilo «dinosaurio sin conexión»):
+// acelera sin parar y cada nivel suma obstáculos nuevos y achica los huecos.
 // Un solo <canvas>, sin dependencias. Sólo anima mientras se juega y la pestaña
 // está visible; quieto no consume nada.
 import Link from "next/link";
@@ -13,24 +14,34 @@ const SUELO = 138;
 const CARRO_X = 64;
 const CARRO_W = 46;
 const CARRO_H = 30;
-const GRAVEDAD = 0.0027; // px/ms²
-const SALTO = 0.66; // px/ms
-const VEL_INICIAL = 0.34; // px/ms
-const VEL_MAX = 0.78;
+const PICO = 82; // altura máxima del salto (px): igual a cualquier velocidad
+const GRAVEDAD_BASE = 0.0027; // px/ms² a la velocidad inicial; crece con la velocidad
+const VEL_INICIAL = 0.36; // px/ms
+const VEL_MAX = 1.25;
+const ACELERACION = 0.0000105; // px/ms por ms: como el dinosaurio, nunca deja de acelerar
 const CLAVE_RECORD = "sc-juego-record";
 
-type Tipo = "caja" | "pila" | "engranaje";
+type Tipo = "caja" | "pila" | "grupo" | "engranaje" | "dron-bajo" | "dron-alto";
 interface Obstaculo {
   x: number;
   w: number;
   h: number;
+  /** altura de la base sobre el suelo (0 = apoyado) */
+  base: number;
   tipo: Tipo;
+  /** cajas en fila (grupo) */
+  n?: number;
 }
 type Estado = "listo" | "jugando" | "perdio";
+
+/** Nivel según los puntos: cada nivel suma obstáculos nuevos y achica los huecos. */
+const NIVELES = [0, 120, 280, 480, 750, 1100];
+const nivelDe = (p: number) => NIVELES.filter((n) => p >= n).length;
 
 function colores() {
   const s = getComputedStyle(document.documentElement);
   const v = (n: string, d: string) => s.getPropertyValue(n).trim() || d;
+  const oscuro = document.documentElement.classList.contains("dark");
   return {
     ink: v("--ink", "#17171a"),
     ink3: v("--ink-3", "#8b8b94"),
@@ -38,16 +49,54 @@ function colores() {
     grid: v("--grid", "#ececef"),
     superficie: v("--surface-2", "#fafafa"),
     naranja: "#f59b13",
-    gris: document.documentElement.classList.contains("dark") ? "#5a626b" : "#3d434a",
-    caja: document.documentElement.classList.contains("dark") ? "#a8834f" : "#d2a86b",
-    cinta: document.documentElement.classList.contains("dark") ? "#7c5f37" : "#b98b4c",
+    gris: oscuro ? "#5a626b" : "#3d434a",
+    caja: oscuro ? "#a8834f" : "#d2a86b",
+    cinta: oscuro ? "#7c5f37" : "#b98b4c",
   };
+}
+
+/** Física del salto a una velocidad: gravedad más fuerte cuanto más rápido (salto más corto y seco). */
+function fisica(vel: number) {
+  const g = GRAVEDAD_BASE * (vel / VEL_INICIAL);
+  return { g, salto: Math.sqrt(2 * g * PICO) };
+}
+
+function nuevoObstaculo(nivel: number, ancho: number): Obstaculo {
+  const opciones: [Tipo, number][] = [
+    ["caja", 4],
+    ["engranaje", 3],
+    ["pila", nivel >= 2 ? 2.5 : 0],
+    ["grupo", nivel >= 2 ? 2 : 0],
+    ["dron-bajo", nivel >= 3 ? 2 : 0],
+    ["dron-alto", nivel >= 3 ? 1.6 : 0],
+  ];
+  const total = opciones.reduce((a, [, p]) => a + p, 0);
+  let r = Math.random() * total;
+  const tipo = (opciones.find(([, p]) => (r -= p) < 0) ?? opciones[0])[0];
+  const x = ancho + 10;
+  switch (tipo) {
+    case "engranaje":
+      return { x, w: 26, h: 26, base: 0, tipo };
+    case "pila":
+      return { x, w: 22, h: nivel >= 4 ? 44 : 36, base: 0, tipo };
+    case "grupo": {
+      const n = nivel >= 4 && Math.random() < 0.5 ? 3 : 2;
+      return { x, w: n * 19, h: 22, base: 0, tipo, n };
+    }
+    case "dron-bajo": // vuela bajo: hay que saltarlo
+      return { x, w: 34, h: 16, base: 12, tipo };
+    case "dron-alto": // vuela alto: hay que quedarse en el piso
+      return { x, w: 34, h: 16, base: 44, tipo };
+    default:
+      return { x, w: 18 + Math.random() * 14, h: 18 + Math.random() * 8, base: 0, tipo: "caja" };
+  }
 }
 
 export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error"; onCerrar?: () => void; className?: string }) {
   const terminado = !!fin;
   const lienzo = useRef<HTMLCanvasElement>(null);
   const caja = useRef<HTMLDivElement>(null);
+  const marcador = useRef<HTMLSpanElement>(null);
   const [estado, setEstado] = useState<Estado>("listo");
   const [puntos, setPuntos] = useState(0);
   const [record, setRecord] = useState(0);
@@ -62,6 +111,9 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
     estado: "listo" as Estado,
     raf: 0,
     ultimo: 0,
+    nivel: 1,
+    avisoNivel: 0, // ms restantes del cartel «Nivel N»
+    apretado: false,
     c: null as ReturnType<typeof colores> | null,
   });
 
@@ -78,6 +130,7 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
     const c = (g.c ??= colores());
     const W = g.ancho;
     ctx.clearRect(0, 0, W, ALTO);
+    const rapidez = (g.vel - VEL_INICIAL) / (VEL_MAX - VEL_INICIAL); // 0..1
 
     // Estanterías del fondo (paralaje lento)
     ctx.strokeStyle = c.grid;
@@ -106,13 +159,12 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
 
     // Obstáculos
     for (const o of g.obst) {
-      const top = SUELO - o.h;
+      const abajo = SUELO - o.base;
+      const top = abajo - o.h;
       if (o.tipo === "engranaje") {
         const r = o.w / 2;
-        const cx = o.x + r;
-        const cy = SUELO - r;
         ctx.save();
-        ctx.translate(cx, cy);
+        ctx.translate(o.x + r, SUELO - r);
         ctx.rotate(-g.dist / 30);
         ctx.fillStyle = c.gris;
         for (let k = 0; k < 8; k++) {
@@ -127,18 +179,46 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
         ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
+      } else if (o.tipo === "dron-bajo" || o.tipo === "dron-alto") {
+        // Dron de reparto: cuerpo, dos hélices que giran y luz naranja
+        const cx = o.x + o.w / 2;
+        ctx.fillStyle = c.gris;
+        ctx.beginPath();
+        ctx.roundRect(o.x + 6, top + 5, o.w - 12, o.h - 6, 4);
+        ctx.fill();
+        ctx.strokeStyle = c.gris;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(o.x + 2, top + 4);
+        ctx.lineTo(o.x + o.w - 2, top + 4);
+        ctx.stroke();
+        const aspa = 6 + Math.abs(Math.sin(g.dist / 6)) * 5;
+        for (const hx of [o.x + 3, o.x + o.w - 3]) {
+          ctx.beginPath();
+          ctx.moveTo(hx - aspa, top + 1);
+          ctx.lineTo(hx + aspa, top + 1);
+          ctx.stroke();
+        }
+        ctx.fillStyle = c.naranja;
+        ctx.beginPath();
+        ctx.arc(cx, top + o.h / 2 + 2, 2.4, 0, Math.PI * 2);
+        ctx.fill();
       } else {
         const filas = o.tipo === "pila" ? 2 : 1;
+        const cols = o.tipo === "grupo" ? o.n ?? 2 : 1;
         const hh = o.h / filas;
-        for (let k = 0; k < filas; k++) {
-          const y = top + k * hh;
-          ctx.fillStyle = c.caja;
-          ctx.beginPath();
-          ctx.roundRect(o.x, y + 1, o.w, hh - 2, 2.5);
-          ctx.fill();
-          ctx.fillStyle = c.cinta;
-          ctx.fillRect(o.x + o.w / 2 - 2, y + 1, 4, hh - 2);
-        }
+        const ww = o.w / cols;
+        for (let k = 0; k < filas; k++)
+          for (let j = 0; j < cols; j++) {
+            const y = top + k * hh;
+            const x = o.x + j * ww;
+            ctx.fillStyle = c.caja;
+            ctx.beginPath();
+            ctx.roundRect(x + 0.5, y + 1, ww - 1, hh - 2, 2.5);
+            ctx.fill();
+            ctx.fillStyle = c.cinta;
+            ctx.fillRect(x + ww / 2 - 2, y + 1, 4, hh - 2);
+          }
       }
     }
 
@@ -146,10 +226,10 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
     const base = SUELO - g.y;
     const x = CARRO_X;
     const enAire = g.y > 0.5;
-    // líneas de velocidad
+    // líneas de velocidad: más largas cuanto más rápido
     if (g.estado === "jugando") {
       ctx.strokeStyle = c.naranja;
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = 0.4 + rapidez * 0.45;
       ctx.lineWidth = 2;
       ctx.lineCap = "round";
       for (const [dy, largo] of [
@@ -157,8 +237,9 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
         [-15, 20],
         [-8, 10],
       ]) {
+        const l = largo * (1 + rapidez * 1.6);
         ctx.beginPath();
-        ctx.moveTo(x - 10 - largo, base + dy);
+        ctx.moveTo(x - 10 - l, base + dy);
         ctx.lineTo(x - 8, base + dy);
         ctx.stroke();
       }
@@ -205,6 +286,26 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
       ctx.lineTo(rx - Math.cos(giro) * 3.2, base - 5 - Math.sin(giro) * 3.2);
       ctx.stroke();
     }
+
+    // Puntaje (titila al pasar cada 100, como el dinosaurio) y nivel
+    if (g.estado !== "listo") {
+      const p = Math.floor(g.dist / 10);
+      const titila = g.estado === "jugando" && p >= 100 && p % 100 < 12 && Math.floor(g.dist / 40) % 2 === 0;
+      ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "right";
+      ctx.fillStyle = c.ink3;
+      if (!titila) ctx.fillText(String(p).padStart(5, "0"), W - 14, 22);
+      ctx.fillText(`NIVEL ${g.nivel}`, W - 14, 38);
+      if (g.avisoNivel > 0) {
+        ctx.globalAlpha = Math.min(1, g.avisoNivel / 400);
+        ctx.textAlign = "center";
+        ctx.font = "700 15px ui-sans-serif, system-ui, sans-serif";
+        ctx.fillStyle = c.naranja;
+        ctx.fillText(`¡Nivel ${g.nivel}! ${g.nivel === 3 ? "Cuidado con los drones" : "Más rápido"}`, W / 2, 30);
+        ctx.globalAlpha = 1;
+      }
+      ctx.textAlign = "start";
+    }
   }, []);
 
   const terminar = useCallback(() => {
@@ -228,44 +329,56 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
       if (g.estado !== "jugando") return;
       const dt = Math.min(34, t - (g.ultimo || t));
       g.ultimo = t;
-      g.vel = Math.min(VEL_MAX, g.vel + dt * 0.0000075);
+      g.vel = Math.min(VEL_MAX, g.vel + dt * ACELERACION);
+      const { g: grav } = fisica(g.vel);
       const avance = g.vel * dt;
       g.dist += avance;
-      // física del salto
+      const p = Math.floor(g.dist / 10);
+      const nivel = nivelDe(p);
+      if (nivel !== g.nivel) {
+        g.nivel = nivel;
+        g.avisoNivel = 1600;
+      }
+      g.avisoNivel = Math.max(0, g.avisoNivel - dt);
+      // física del salto (soltar antes = salto corto)
       if (g.y > 0 || g.vy > 0) {
         g.y += g.vy * dt;
-        g.vy -= GRAVEDAD * dt;
+        g.vy -= grav * dt * (g.vy > 0 && !g.apretado ? 2.2 : 1);
         if (g.y <= 0) {
           g.y = 0;
           g.vy = 0;
         }
       }
-      // obstáculos
-      for (const o of g.obst) o.x -= avance;
+      // obstáculos (los drones vuelan un poco más rápido que el piso)
+      for (const o of g.obst) o.x -= o.tipo.startsWith("dron") ? avance * 1.12 : avance;
       g.obst = g.obst.filter((o) => o.x + o.w > -10);
       g.proximo -= avance;
       if (g.proximo <= 0) {
-        const r = Math.random();
-        const tipo: Tipo = r < 0.45 ? "caja" : r < 0.75 ? "engranaje" : "pila";
-        const w = tipo === "engranaje" ? 26 : tipo === "pila" ? 22 : 18 + Math.random() * 14;
-        const h = tipo === "engranaje" ? 26 : tipo === "pila" ? 36 : 18 + Math.random() * 8;
-        g.obst.push({ x: g.ancho + 10, w, h, tipo });
-        const minimo = 260 + g.vel * 380;
-        g.proximo = minimo + Math.random() * 360;
+        g.obst.push(nuevoObstaculo(nivel, g.ancho));
+        // Hueco mínimo: lo que recorre el carrito en el aire, con margen que se
+        // achica de nivel en nivel; en los niveles altos a veces llegan en combo.
+        const { g: gg, salto } = fisica(g.vel);
+        const aire = g.vel * ((2 * salto) / gg);
+        const margen = [1.55, 1.4, 1.28, 1.18, 1.1, 1.04][Math.min(nivel, 6) - 1];
+        const extra = [420, 340, 280, 220, 170, 130][Math.min(nivel, 6) - 1];
+        const combo = nivel >= 4 && Math.random() < 0.22;
+        g.proximo = aire * margen + 40 + (combo ? 0 : Math.random() * extra);
       }
       // choque (cajas un poco más chicas que el dibujo: se siente justo)
       const cx1 = CARRO_X + 6;
       const cx2 = CARRO_X + CARRO_W - 6;
-      const cyAbajo = SUELO - g.y;
+      const abajo = SUELO - g.y;
+      const arriba = abajo - CARRO_H - 2;
       for (const o of g.obst) {
         const m = o.tipo === "engranaje" ? 5 : 3;
-        if (cx2 > o.x + m && cx1 < o.x + o.w - m && cyAbajo > SUELO - o.h + m) {
+        const oAbajo = SUELO - o.base;
+        const oArriba = oAbajo - o.h;
+        if (cx2 > o.x + m && cx1 < o.x + o.w - m && abajo > oArriba + m && arriba < oAbajo - m) {
           terminar();
           return;
         }
       }
-      const p = Math.floor(g.dist / 10);
-      if (p % 5 === 0) setPuntos(p);
+      if (marcador.current) marcador.current.textContent = String(p).padStart(5, "0");
       dibujar();
       g.raf = requestAnimationFrame(cuadro);
     },
@@ -275,7 +388,7 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
   const empezar = useCallback(() => {
     const g = juego.current;
     g.c = colores();
-    Object.assign(g, { y: 0, vy: 0, vel: VEL_INICIAL, dist: 0, obst: [], proximo: 380, estado: "jugando", ultimo: 0 });
+    Object.assign(g, { y: 0, vy: 0, vel: VEL_INICIAL, dist: 0, obst: [], proximo: 380, estado: "jugando", ultimo: 0, nivel: 1, avisoNivel: 0 });
     setEstado("jugando");
     setPuntos(0);
     cancelAnimationFrame(g.raf);
@@ -285,9 +398,20 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
   const accion = useCallback(() => {
     const g = juego.current;
     if (terminado) return;
+    g.apretado = true;
     if (g.estado !== "jugando") return empezar();
-    if (g.y <= 0.5) g.vy = SALTO;
+    if (g.y <= 0.5) g.vy = fisica(g.vel).salto;
   }, [empezar, terminado]);
+
+  const soltar = useCallback(() => {
+    juego.current.apretado = false;
+  }, []);
+
+  /** Flecha abajo en el aire: baja de golpe. */
+  const bajar = useCallback(() => {
+    const g = juego.current;
+    if (g.estado === "jugando" && g.y > 0.5) g.vy = Math.min(g.vy, -fisica(g.vel).salto * 0.9);
+  }, []);
 
   // Tamaño del lienzo (nítido en pantallas de alta densidad)
   useEffect(() => {
@@ -310,20 +434,34 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
     return () => ro.disconnect();
   }, [dibujar]);
 
-  // Teclado (espacio / flecha arriba) sin tapar los campos de texto
+  // Teclado (espacio / ↑ salta, mantener = más alto, ↓ baja de golpe) sin tapar los campos de texto
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" && e.code !== "ArrowUp") return;
+    const valido = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.closest("input, textarea, select, button, [contenteditable=true]") || t.isContentEditable)) return;
+      if (t && (t.closest("input, textarea, select, button, [contenteditable=true]") || t.isContentEditable)) return false;
       const r = caja.current?.getBoundingClientRect();
-      if (!r || r.bottom < 0 || r.top > window.innerHeight) return;
+      return !!r && r.bottom >= 0 && r.top <= window.innerHeight;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "ArrowDown" && juego.current.estado === "jugando" && valido(e)) {
+        e.preventDefault();
+        return bajar();
+      }
+      if (e.code !== "Space" && e.code !== "ArrowUp") return;
+      if (!valido(e)) return;
       e.preventDefault();
-      accion();
+      if (!e.repeat) accion();
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code === "Space" || e.code === "ArrowUp") soltar();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [accion]);
+    window.addEventListener("keyup", onUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onUp);
+    };
+  }, [accion, soltar, bajar]);
 
   // Pausa al cambiar de pestaña; limpia al desmontar
   useEffect(() => {
@@ -353,11 +491,14 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
         <div className="flex items-center gap-2 text-[12.5px]">
           <Gamepad2 className="size-4 text-accent-strong" />
           <span className="font-medium">Mientras se procesa…</span>
-          <span className="hidden text-ink-3 sm:inline">saltá con espacio, ↑ o tocando el juego</span>
+          <span className="hidden text-ink-3 sm:inline">saltá con espacio o tocando · mantené para saltar más alto · ↓ baja</span>
         </div>
         <div className="flex items-center gap-3">
           <span className="tnum font-mono text-[12px] text-ink-3">
-            Récord {String(record).padStart(5, "0")} · <span className="text-ink">{String(puntos).padStart(5, "0")}</span>
+            Récord {String(record).padStart(5, "0")} ·{" "}
+            <span ref={marcador} className="text-ink">
+              {String(puntos).padStart(5, "0")}
+            </span>
           </span>
           {onCerrar && (
             <button onClick={onCerrar} className="rounded-md p-1 text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Cerrar el juego">
@@ -373,6 +514,9 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
           e.preventDefault();
           accion();
         }}
+        onPointerUp={soltar}
+        onPointerLeave={soltar}
+        onPointerCancel={soltar}
         role="application"
         aria-label="Minijuego: el carrito salta cajas y engranajes"
       >
@@ -390,7 +534,9 @@ export function JuegoCarrito({ fin, onCerrar, className }: { fin?: "ok" | "error
               <span className="text-[13.5px] font-semibold">El procesamiento terminó con un error. Mirá el detalle al costado.</span>
             ) : estado === "perdio" ? (
               <>
-                <span className="text-[13.5px] font-semibold">¡Chocaste! {puntos >= record && puntos > 0 ? "Nuevo récord 🎉" : ""}</span>
+                <span className="text-[13.5px] font-semibold">
+                  ¡Chocaste en el nivel {nivelDe(puntos)}! {puntos >= record && puntos > 0 ? "Nuevo récord 🎉" : ""}
+                </span>
                 <span className="flex items-center gap-1.5 text-[12px] text-ink-3">
                   <RotateCcw className="size-3" /> Tocá o apretá espacio para reintentar
                 </span>

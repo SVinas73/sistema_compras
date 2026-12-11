@@ -16,12 +16,13 @@ import {
   CircleMinus,
   ChevronRight,
   StickyNote,
+  Container,
 } from "lucide-react";
 import { api, type Articulo } from "@/lib/api";
 import { usePuedeEditar } from "@/lib/hooks";
 import { useSku, rutaFamilia } from "@/lib/navegacion";
 import { useAjustar } from "@/lib/orden";
-import { mesCorto, mesLargo, num, pct, usd } from "@/lib/format";
+import { fechaCorta, mesCorto, mesLargo, num, pct, usd } from "@/lib/format";
 import { CLASE_DESC } from "@/lib/urgencia";
 import { cn } from "@/lib/cn";
 import { Hoja } from "@/components/ui/dialogo";
@@ -297,8 +298,36 @@ export function ContenidoSku({ a }: { a: Articulo }) {
             Ver toda la máquina <ChevronRight className="size-3.5" />
           </Link>
         </Seccion>
-        <Seccion titulo="Compras de la herramienta" sub="Dato de contexto: no cambia el cálculo">
-          {a.compras_herramienta.length ? (
+        <Seccion titulo="Contenedores de la herramienta" sub={`Dato extra: la venta de este repuesto es lo principal`}>
+          {a.contenedores?.length ? (
+            <>
+              <ul className="space-y-1.5">
+                {a.contenedores.slice(0, 6).map((c, i) => (
+                  <li key={`${c.contenedor}-${i}`} className="flex items-center justify-between gap-3 border-b border-border pb-1.5 text-[12.5px] last:border-0">
+                    <span className="min-w-0">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[12px] text-ink">
+                        <Container className="size-3.5 text-ink-3" />
+                        {c.contenedor || "Compra"}
+                      </span>
+                      <span className="ml-2 text-ink-3">
+                        {[c.marca, fechaCorta(c.fecha)].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                    <span className="tnum shrink-0 font-medium">
+                      {num(c.cantidad)} <span className="font-normal text-ink-3">{c.herramienta}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {(a.contenedor?.extra ?? 0) > 0 ? (
+                <p className="mt-3 rounded-lg border border-accent/30 bg-accent-wash px-3 py-2 text-[12px] text-ink-2">
+                  El objetivo sube <span className="font-medium text-ink">{num(a.contenedor?.extra ?? 0, 1)} u.</span> porque llegan herramientas y este repuesto se vende seguido.
+                </p>
+              ) : (a.contenedor?.unidades ?? 0) > 0 ? (
+                <p className="mt-3 text-[12px] text-ink-3">Este repuesto casi no se vende: los contenedores no suman a su compra.</p>
+              ) : null}
+            </>
+          ) : a.compras_herramienta.length ? (
             <ul className="space-y-1.5">
               {a.compras_herramienta.slice(-8).map((c) => (
                 <li key={c.mes} className="flex items-center justify-between border-b border-border pb-1.5 text-[12.5px] last:border-0">
@@ -308,7 +337,7 @@ export function ContenidoSku({ a }: { a: Articulo }) {
               ))}
             </ul>
           ) : (
-            <p className="text-[12.5px] text-ink-3">No hay compras de esta herramienta cargadas. Podés subirlas en Datos.</p>
+            <p className="text-[12.5px] text-ink-3">Su herramienta no aparece en ningún contenedor cargado. Subí las loading lists en Datos.</p>
           )}
         </Seccion>
       </div>

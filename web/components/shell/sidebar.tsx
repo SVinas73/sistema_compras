@@ -33,6 +33,7 @@ import { cn } from "@/lib/cn";
 import { Kbd } from "@/components/ui/kbd";
 import { Logo, MarcaLogo } from "./logo";
 import { CambiarPassword } from "./cambiar-password";
+import { CampanaAvisos } from "./avisos";
 
 export const NAV = [
   { href: "/", label: "Tablero", icon: LayoutGrid, atajo: "T" },
@@ -113,7 +114,7 @@ function MenuUsuario({ colapsado }: { colapsado: boolean }) {
             <div className="truncate text-[11.5px] text-ink-3">{yo?.email}</div>
           </div>
           <div className="py-1">
-            <ItemMenu icon={tema === "oscuro" ? Sun : Moon} onClick={() => cambiarTema()}>
+            <ItemMenu icon={tema === "oscuro" ? Sun : Moon} onClick={(e) => cambiarTema(undefined, e)}>
               Tema {tema === "oscuro" ? "claro" : "oscuro"}
             </ItemMenu>
             <ItemMenu icon={KeyRound} onClick={() => { setPass(true); setAbierto(false); }}>
@@ -137,7 +138,7 @@ function MenuUsuario({ colapsado }: { colapsado: boolean }) {
   );
 }
 
-function ItemMenu({ icon: I, children, onClick }: { icon: React.ComponentType<{ className?: string }>; children: React.ReactNode; onClick: () => void }) {
+function ItemMenu({ icon: I, children, onClick }: { icon: React.ComponentType<{ className?: string }>; children: React.ReactNode; onClick: (e: React.MouseEvent) => void }) {
   return (
     <button role="menuitem" onClick={onClick} className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] text-ink-2 hover:bg-surface-3 hover:text-ink">
       <I className="size-4" />
@@ -219,7 +220,7 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
         )}
       </div>
 
-      <div className={cn("px-3", colapsado && "px-2")}>
+      <div className={cn("flex gap-1.5 px-3", colapsado && "flex-col px-2")}>
         <button
           onClick={onBuscar}
           className={cn(
@@ -236,6 +237,7 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
             </>
           )}
         </button>
+        <CampanaAvisos colapsado={colapsado} />
       </div>
 
       <nav className={cn("mt-4 flex-1 space-y-0.5 overflow-y-auto", colapsado ? "px-2" : "px-3")} aria-label="Principal">

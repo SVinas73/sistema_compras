@@ -130,7 +130,14 @@ def lanzar(db: Session, usuario: Usuario | None) -> Corrida:
 def listar(db: Session = Depends(get_db), _=Depends(usuario_actual)):
     _vigilar(db)
     nombres = {u.id: u.nombre for u in db.query(Usuario).all()}
-    return [corrida_out(c, nombres) for c in db.query(Corrida).order_by(Corrida.id.desc()).limit(50)]
+    from .orden import totales_con_limite
+    out = []
+    for c in db.query(Corrida).order_by(Corrida.id.desc()).limit(50):
+        d = corrida_out(c, nombres)
+        # si el comprador limitó la orden, se muestra lo que lleva (igual que el tablero)
+        d["orden_limitada"] = totales_con_limite(db, c.id) if c.estado == "ok" else None
+        out.append(d)
+    return out
 
 
 @router.post("")

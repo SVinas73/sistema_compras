@@ -7,12 +7,11 @@ import sys
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from . import resultados as R
 from .indice import indice_de
-from .models import Archivo, CompraHerramienta, Corrida
+from .models import Archivo, Corrida
 from .routers.orden import filas_orden
 from .settings import RAIZ_REPO
 
@@ -176,7 +175,8 @@ def ejecutar(db: Session, corrida: Corrida, nombre: str, args: dict) -> dict:
             "familia": x["familia"], "tamano": R.limpiar(x.get("tamano")), "clase_abc": x["clase_abc"],
             "urgencia": x["urgencia"], "alerta": x.get("alerta") or None,
             "sugerido_por_modelo": int(x["comprar"]), "cantidad_en_orden": int(aj["cantidad"]),
-            "estado_en_orden": aj["estado"], "nota_comprador": aj["nota"] or None,
+            "estado_en_orden": "fuera del límite de artículos" if aj.get("fuera_limite") else aj["estado"],
+            "nota_comprador": aj["nota"] or None,
             "caja": int(x["cant_master"] or 1), "fob_usd": _n(x["Fob"], 2),
             "stock_fisico": _n(x["stock_fisico"]), "en_camino": _n(x["en_camino"]),
             "pendiente_entregar": _n(x["pendiente_entregar"]), "posicion": _n(x["posicion"]),
@@ -203,8 +203,13 @@ def ejecutar(db: Session, corrida: Corrida, nombre: str, args: dict) -> dict:
         por = o.groupby("urg").agg(lineas=("cantidad", "size"), unidades=("cantidad", "sum"),
                                    usd=("inversion_final", "sum"))
         top = o.sort_values(["inversion_final"], ascending=False).head(args.get("limite", 15))
+        from .routers.orden import info_limite
+        lim = info_limite(db, corrida.id)
         return {"lineas": int(len(o)), "unidades": int(o["cantidad"].sum()),
                 "inversion_usd": round(float(o["inversion_final"].sum()), 2),
+                "limite_de_articulos": ({"limite": lim["limite"], "criterio": lim["criterios"][lim["criterio"]],
+                                         "sugeridas_por_el_modelo": lim["sugeridas"], "fuera_del_limite": lim["fuera"]}
+                                        if lim["limite"] else None),
                 "por_urgencia": {k: {"lineas": int(v.lineas), "unidades": int(v.unidades), "usd": round(float(v.usd), 2)}
                                  for k, v in por.iterrows()},
                 "estados": o["estado"].value_counts().to_dict(),
@@ -230,14 +235,18 @@ def ejecutar(db: Session, corrida: Corrida, nombre: str, args: dict) -> dict:
             return {"error": f"No existe la familia {fam}. Usá buscar_articulos con tipo='familia'."}
         m = R.matriz_ventas(corrida.id)
         serie = m.loc[m.index.intersection(f["cod_articulo"])].sum().iloc[-12:]
-        comp = db.query(CompraHerramienta.mes, func.sum(CompraHerramienta.cantidad)) \
-            .filter(func.upper(CompraHerramienta.familia) == fam).group_by(CompraHerramienta.mes) \
-            .order_by(CompraHerramienta.mes).all()
+        from . import compras as CH
+        from .archivos import familia_de
+        comp = CH.por_mes(db, familia_de(fam))
+        conts = CH.contenedores_de(db, familia_de(fam))
         return {"familia": fam, "maquina": R.limpiar(f["maquina"].dropna().iloc[0]) if f["maquina"].notna().any() else None,
                 "repuestos": int(len(f)), "a_comprar": int((f["comprar"] > 0).sum()),
                 "inversion_sugerida_usd": round(float(f["inversion_usd"].sum()), 2),
                 "ventas_repuestos_12m": {d.strftime("%Y-%m"): float(v) for d, v in serie.items()},
                 "compras_herramienta_por_mes": {mm: float(q) for mm, q in comp} or None,
+                "contenedores_de_la_herramienta": [{"contenedor": r["contenedor"], "fecha": r["fecha"],
+                                                    "marca": r["marca"], "unidades": float(r["cantidad"])}
+                                                   for r in conts] or None,
                 "repuestos_mas_vendidos": [_linea(r) for r in f.sort_values("ventas_ult_3m", ascending=False)
                                            .head(10).to_dict(orient="records")]}
 

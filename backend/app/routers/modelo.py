@@ -1,13 +1,18 @@
+import sys
+
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .. import resultados as R
+from .. import compras as CH, resultados as R
+from ..archivos import familia_de
 from ..db import get_db
 from ..deps import usuario_actual
-from ..models import CompraHerramienta
+from ..settings import RAIZ_REPO
+
+sys.path.insert(0, str(RAIZ_REPO))
+from src import config as cfg  # noqa: E402
 
 router = APIRouter(tags=["modelo"])
 
@@ -47,31 +52,58 @@ def modelo(db: Session = Depends(get_db), _=Depends(usuario_actual)):
 @router.get("/herramientas")
 def herramientas(db: Session = Depends(get_db), _=Depends(usuario_actual)):
     c = R.corrida_vigente(db)
-    p = R.panel(c.id)
+    p = R.panel(c.id).copy()
+    # Familia = código de la herramienta (sin prefijo ING- y sin -SP-), igual que
+    # en las loading lists de los contenedores.
+    p["fam_h"] = p["cod_articulo"].map(familia_de)
     m = R.matriz_ventas(c.id)
     ult12 = m.iloc[:, -12:].sum(axis=1)
     prev12 = m.iloc[:, -24:-12].sum(axis=1)
-    fam_rep = pd.DataFrame({"familia": p.set_index("cod_articulo").reindex(m.index)["familia"],
+    fam_rep = pd.DataFrame({"familia": p.set_index("cod_articulo").reindex(m.index)["fam_h"],
                             "rep12": ult12, "rep_prev": prev12}).groupby("familia").sum()
-    info = p.groupby("familia").agg(maquina=("maquina", "first"), skus=("cod_articulo", "size"),
-                                    a_comprar=("comprar", lambda s: int((s > 0).sum())),
-                                    inversion=("inversion_usd", "sum"))
+    for col in ("herr_contenedor", "extra_contenedor"):
+        if col not in p:
+            p[col] = 0.0
+    info = p.groupby("fam_h").agg(maquina=("maquina", "first"), skus=("cod_articulo", "size"),
+                                  a_comprar=("comprar", lambda s: int((s > 0).sum())),
+                                  inversion=("inversion_usd", "sum"),
+                                  ajustados=("extra_contenedor", lambda s: int((s.fillna(0) > 0).sum())),
+                                  extra_u=("extra_contenedor", lambda s: float(s.fillna(0).sum())))
+    info.index.name = "familia"
     df = info.join(fam_rep)
-    filas = db.query(CompraHerramienta.familia, CompraHerramienta.mes, func.sum(CompraHerramienta.cantidad)) \
-        .group_by(CompraHerramienta.familia, CompraHerramienta.mes).all()
-    hay = bool(filas)
+    t = CH.tabla(db)
+    hay = not t.empty
+    contenedores, sin_repuestos = [], []
     if hay:
-        comp = pd.DataFrame(filas, columns=["familia", "mes", "cantidad"])
-        meses = sorted(comp["mes"].unique())
+        t["mes"] = t["fecha"].str[:7]
+        meses = sorted(t["mes"].unique())
         fin = pd.Period(meses[-1], "M")
-        comp["k"] = [(fin - pd.Period(x, "M")).n for x in comp["mes"]]
-        h12 = comp[comp["k"] < 12].groupby("familia")["cantidad"].sum()
-        hprev = comp[(comp["k"] >= 12) & (comp["k"] < 24)].groupby("familia")["cantidad"].sum()
-        df["herr12"] = h12
-        df["herr_prev"] = hprev
+        t["k"] = [(fin - pd.Period(x, "M")).n for x in t["mes"]]
+        df["herr12"] = t[t["k"] < 12].groupby("familia")["cantidad"].sum()
+        df["herr_prev"] = t[(t["k"] >= 12) & (t["k"] < 24)].groupby("familia")["cantidad"].sum()
         df["repuestos_por_herramienta"] = df["rep12"] / df["herr12"].replace(0, np.nan)
-        df = df.sort_values(["herr12", "rep12"], ascending=False, na_position="last")
+        # Contenedores recientes o que vienen (los que suben el objetivo de los repuestos)
+        foto = pd.Timestamp((c.resumen or {}).get("fecha_foto") or pd.Timestamp.today()).normalize()
+        desde = foto - pd.DateOffset(months=cfg.CONTENEDORES_VENTANA_MESES)
+        t["dt"] = pd.to_datetime(t["fecha"], errors="coerce")
+        vig = t[t["dt"] >= desde]
+        df["en_contenedor"] = vig.groupby("familia")["cantidad"].sum()
+        df["proximo"] = vig.groupby("familia")["contenedor"].agg(lambda s: " · ".join(sorted(set(x for x in s if x))))
+        fams_panel = set(p["fam_h"])
+        for (aid, cont, fecha, marca, nombre), g in t.groupby(["archivo_id", "contenedor", "fecha", "marca", "archivo"]):
+            con = g["familia"].isin(fams_panel)
+            contenedores.append({"archivo_id": int(aid), "contenedor": cont, "fecha": fecha, "marca": marca,
+                                 "archivo": nombre, "herramientas": int(g["cod_herramienta"].nunique()),
+                                 "unidades": float(g["cantidad"].sum()), "con_repuestos": int(con.sum()),
+                                 "vigente": bool(pd.Timestamp(fecha) >= desde)})
+            for r in g[~con].itertuples():
+                sin_repuestos.append({"cod": r.cod_herramienta, "nombre": r.nombre, "cantidad": float(r.cantidad),
+                                      "contenedor": cont})
+        contenedores.sort(key=lambda x: x["fecha"], reverse=True)
+        df = df.sort_values(["en_contenedor", "herr12", "rep12"], ascending=False, na_position="last")
     else:
         df = df.sort_values("rep12", ascending=False)
-    df = df.head(300).reset_index()
-    return {"hay_datos": hay, "familias": R.registros(df)}
+    df = df.head(400).reset_index()
+    return {"hay_datos": hay, "familias": R.registros(df), "contenedores": contenedores,
+            "sin_repuestos": sin_repuestos[:300], "ventana_meses": cfg.CONTENEDORES_VENTANA_MESES,
+            "tope_pct": round(cfg.CONTENEDORES_TOPE * 100)}
