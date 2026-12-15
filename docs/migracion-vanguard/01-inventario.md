@@ -149,3 +149,11 @@ La conexión a la base de Vanguard **no pasa por el chat**:
 - Las tablas nuevas quedan con **RLS activado y sin políticas para `anon` y `authenticated`**. La API pública de Supabase no puede leerlas ni escribirlas; solo el servidor, con su conexión propia.
 - Las imágenes van a un bucket **privado** y se sirven a través de la API, con sesión.
 - Hay límite de intentos de login (ya existe), límite al crear solicitudes (30 por hora por usuario, como en Vanguard), y auditoría de cada operación y de cada cambio de permisos.
+
+## 7. Decisiones confirmadas
+
+- **Destino:** la base Supabase de este sistema. Se copia solo lo necesario para Stock y Solicitudes de insumos.
+- **Vanguard se va a borrar entero.** Antes de borrarlo hay que:
+  - terminar la copia y verificarla;
+  - copiar las imágenes del bucket `productos`.
+- **Usuarios:** quedan solo 5 (los 4 pedidos más la cuenta personal del dueño). El resto de los usuarios de este sistema se **borra**. Esto se hace en la etapa 3, mostrando antes el plan. Los emails no se guardan en el repositorio: se cargan desde la pantalla de administración o con una variable de entorno.
