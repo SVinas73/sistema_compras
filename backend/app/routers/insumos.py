@@ -156,6 +156,38 @@ def analisis(desde: date | None = None, hasta: date | None = None,
 
     Rango por defecto: los últimos 30 días. `almacen`: id de almacén o «sin»
     (productos sin almacén). `categoria`: categoría de producto."""
+    return _datos_analisis(db, desde, hasta, almacen, categoria)
+
+
+@router.get("/analisis/reporte")
+def analisis_reporte(desde: date | None = None, hasta: date | None = None,
+                     almacen: str | None = Query(default=None, max_length=64),
+                     categoria: str | None = Query(default=None, max_length=64),
+                     formato: str = Query("pdf", pattern="^(pdf|xlsx)$"),
+                     db: Session = Depends(get_db), u: Usuario = Depends(ver_insumos)):
+    """El mismo análisis, como reporte para descargar (PDF o Excel)."""
+    from ..inv import reporte_analisis as RA
+    datos = _datos_analisis(db, desde, hasta, almacen, categoria)
+    nombre_alm = None
+    if almacen == "sin":
+        nombre_alm = "Sin almacén"
+    elif almacen:
+        a = db.get(Almacen, almacen)
+        nombre_alm = a.nombre if a else None
+    info = RA.Info(por=u.nombre or u.email, almacen=nombre_alm, categoria=categoria)
+    contenido = RA.pdf(datos, info) if formato == "pdf" else RA.xlsx(datos, info)
+    registrar_auditoria(db, u, "insumos", "DESCARGAR_REPORTE_ANALISIS", None, None,
+                        {"formato": formato, "desde": datos["rango"]["desde"], "hasta": datos["rango"]["hasta"],
+                         "almacen": nombre_alm, "categoria": categoria})
+    db.commit()
+    medio = "application/pdf" if formato == "pdf" else \
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(contenido, media_type=medio,
+                    headers={"Content-Disposition": f'attachment; filename="{RA.nombre_archivo(datos, formato)}"'})
+
+
+def _datos_analisis(db: Session, desde: date | None, hasta: date | None, almacen: str | None,
+                    categoria: str | None) -> dict:
     hoy = _hoy()
     hasta = min(hasta or hoy, hoy)
     desde = desde or (hasta - timedelta(days=29))
@@ -208,6 +240,7 @@ def analisis(desde: date | None = None, hasta: date | None = None,
                       if a.activo],
         "categorias": sorted({c for (c,) in db.query(Producto.categoria).distinct() if c}, key=str.lower),
     }
+    out["resumen"] = A.resumen(out, hoy)
     return out
 
 

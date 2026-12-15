@@ -575,3 +575,203 @@ def analizar_solicitudes(sols: list[dict], desde: date, hasta: date, gran: str, 
         "por_categoria": [{"categoria": k, "solicitudes": v} for k, v in sorted(cats.items(), key=lambda kv: -kv[1])],
         "serie": [{"fecha": b.isoformat(), "solicitudes": serie[b]} for b in sorted(serie)],
     }
+
+
+# ───────────────────────── resumen del período ─────────────────────────
+#
+# Lo más importante del período, elegido según los datos. Lo usan la pantalla
+# (el resumen animado) y el reporte PDF, así los dos dicen lo mismo. Cada punto
+# entra sólo si aporta algo: las comparaciones aparecen cuando el cambio es
+# apreciable y las alertas cuando hay algo que mirar. Los insumos no se venden:
+# todo se mide a costo (lo que se pagó), nunca como ganancia.
+
+MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+DIAS_PLURAL = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos")
+DIAS_REPONER = 15          # «por agotarse»: el stock alcanza para menos de esto, al ritmo del período
+CAMBIO_APRECIABLE = 0.05   # 5 %
+
+
+def _n(v: float, nd: int = 0) -> str:
+    """1234.5 -> «1.234,5» (formato de Uruguay)."""
+    s = f"{float(v):,.{nd}f}"
+    return s.replace(",", "§").replace(".", ",").replace("§", ".")
+
+
+def _usd(v: float) -> str:
+    v = float(v or 0)
+    return f"US$ {_n(v, 2 if 0 < abs(v) < 10 else 0)}"
+
+
+def _pct(v: float, nd: int = 0) -> str:
+    return f"{_n(v * 100, nd)}%"
+
+
+def _cuenta(n: float, uno: str, varios: str | None = None) -> str:
+    return f"{_n(n)} {uno if round(n) == 1 else (varios or uno + 's')}"
+
+
+def _fecha(d: date) -> str:
+    return f"{d.day} {MESES[d.month - 1]} {d.year}"
+
+
+def texto_rango(desde: date, hasta: date) -> str:
+    if desde == hasta:
+        return _fecha(desde)
+    if desde.year == hasta.year:
+        if desde.month == hasta.month:
+            return f"{desde.day} – {hasta.day} {MESES[hasta.month - 1]} {hasta.year}"
+        return f"{desde.day} {MESES[desde.month - 1]} – {_fecha(hasta)}"
+    return f"{_fecha(desde)} – {_fecha(hasta)}"
+
+
+def _corto(s: str, n: int = 70) -> str:
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[: n - 1].rstrip() + "…"
+
+
+def resumen(out: dict, hoy: date | None = None, maximo: int = 10) -> list[dict]:
+    """Puntos del resumen: {id, rotulo, valor, formato (usd|num|pct), texto, pie, tono}.
+
+    `out` es la respuesta del análisis (con `solicitudes` si se calcularon)."""
+    k, prev, r = out["kpis"], out["previo"], out["rango"]
+    desde, hasta = date.fromisoformat(r["desde"]), date.fromisoformat(r["hasta"])
+    dias = r["dias"]
+    prods = [p for p in out["productos"] if not p["eliminado"]]
+    puntos: list[tuple[int, dict]] = []   # (prioridad, punto): con más puntos que `maximo`, se van los de menor prioridad
+
+    def poner(prioridad: int, id_: str, rotulo: str, pie: str, valor: float | None = None, formato: str | None = None,
+              texto: str | None = None, tono: str = "neutro"):
+        puntos.append((prioridad, {"id": id_, "rotulo": rotulo, "valor": valor, "formato": formato, "texto": texto,
+                                   "pie": pie, "tono": tono}))
+
+    def comparar(actual: float, antes: float, unidad: str = "") -> str:
+        if antes <= 0.5:
+            return ""
+        c = actual / antes - 1
+        if abs(c) < CAMBIO_APRECIABLE:
+            return " · parecido al período anterior"
+        return f" · {_pct(abs(c))} {'más' if c > 0 else 'menos'} que en el período anterior{unidad}"
+
+    # 1. El período
+    if k["movimientos"]:
+        quienes = (f" · {_cuenta(k['personas'], 'persona')} {'retiró' if k['personas'] == 1 else 'retiraron'} insumos"
+                   if k["personas"] else "")
+        poner(100, "periodo", texto_rango(desde, hasta), f"movimientos de stock en {_cuenta(dias, 'día')}{quienes}",
+              valor=k["movimientos"], formato="num")
+    else:
+        poner(100, "periodo", texto_rango(desde, hasta), f"No hubo entradas ni salidas en {_cuenta(dias, 'día')}",
+              texto="Sin movimientos")
+
+    # 2. Consumo (a costo FIFO), contra el período anterior
+    if k["consumo"] > EPS:
+        poner(95, "consumo", "Se consumió",
+              f"{_cuenta(k['consumo_u'], 'unidad', 'unidades')} a costo FIFO{comparar(k['consumo'], prev['consumo'])}",
+              valor=k["consumo"], formato="usd", tono="baja")
+
+    # 3. Lo que entró
+    entro = k["compras"] + k["altas"]
+    if entro > EPS:
+        extra = f" y {_usd(k['altas'])} de productos nuevos" if k["altas"] > 0.005 else ""
+        poner(90, "entro", "Entró al stock",
+              f"{_cuenta(k['compras_u'], 'unidad comprada', 'unidades compradas')}{extra}",
+              valor=entro, formato="usd", tono="sube")
+
+    # 4. Valor del stock (lo que costó lo guardado)
+    dif = k["valor_fin"] - k["valor_inicio"]
+    if k["valor_inicio"] > EPS or k["valor_fin"] > EPS:
+        rel = f" ({'+' if dif > 0 else '−'}{_pct(abs(dif) / k['valor_inicio'])})" \
+            if k["valor_inicio"] > EPS and abs(dif) >= 0.5 else ""
+        if abs(dif) < 0.5:
+            poner(85, "valor", "Valor del stock", f"Se mantuvo igual · a costo de compra, al {_fecha(hasta)}",
+                  valor=k["valor_fin"], formato="usd")
+        else:
+            poner(85, "valor", "El valor del stock creció" if dif > 0 else "El valor del stock bajó",
+                  f"De {_usd(k['valor_inicio'])} a {_usd(k['valor_fin'])}{rel} al {_fecha(hasta)}",
+                  valor=abs(dif), formato="usd")
+
+    # 5. Para reponer (sólo si el período llega a hoy: es el stock de ahora)
+    if hoy is None or hasta >= hoy:
+        con_uso = [p for p in prods if p["consumo_u"] > EPS]
+        urgentes = [p for p in con_uso if p["critico"]
+                    or (p["cobertura_dias"] is not None and p["cobertura_dias"] < DIAS_REPONER)]
+        if urgentes:
+            peor = min(urgentes, key=lambda p: (p["cobertura_dias"] or 0, -p["consumo"]))
+            cuando = ("sin stock" if peor["stock"] <= EPS else "en el mínimo" if peor["critico"]
+                      else f"alcanza para {_cuenta(max(1, round(peor['cobertura_dias'] or 0)), 'día')}")
+            poner(88, "reponer", "Para reponer pronto",
+                  f"{'producto' if len(urgentes) == 1 else 'productos'} en el mínimo o con menos de "
+                  f"{DIAS_REPONER} días de stock · el más urgente: {_corto(peor['descripcion'], 40)} ({cuando})",
+                  valor=len(urgentes), formato="num")
+        elif len(con_uso) >= 3:
+            poner(40, "reponer", "Nada por agotarse",
+                  f"Todo lo que se usó tiene stock para {DIAS_REPONER} días o más, al ritmo del período",
+                  texto="Stock cubierto")
+
+    # 6. Lo que más se consumió y cuánto se concentra
+    con_consumo = [p for p in out["productos"] if p["consumo"] > EPS]
+    if con_consumo:
+        top = con_consumo[0]
+        poner(80, "top", "Lo que más se consumió", f"{_usd(top['consumo'])} · {_pct(top['consumo'] / k['consumo'])} del consumo",
+              texto=_corto(top["descripcion"]))
+    clases = out["abc"]["clases"]
+    if len(con_consumo) >= 6 and clases["A"]["productos"] / len(con_consumo) <= 0.5:
+        poner(50, "abc", "Pocos productos, casi todo el consumo",
+              f"{'producto explica' if clases['A']['productos'] == 1 else 'productos explican'} el 80% del consumo, "
+              f"de {_n(len(con_consumo))} que se usaron",
+              valor=clases["A"]["productos"], formato="num")
+
+    # 7. Categoría que más se consumió (si hay más de una)
+    cats = [c for c in out["categorias"] if c["consumo"] > EPS]
+    if len(cats) >= 2:
+        poner(70, "categoria", "La categoría que más se consumió",
+              f"{_usd(cats[0]['consumo'])} · {_pct(cats[0]['consumo'] / k['consumo'])} del consumo",
+              texto=_corto(cats[0]["nombre"], 40))
+
+    # 8. Precios de compra
+    if k["variacion_precios"] is not None:
+        v = k["variacion_precios"]
+        rot = ("Los precios de compra se mantuvieron" if abs(v) < 0.0005
+               else "Los precios de compra subieron" if v > 0 else "Los precios de compra bajaron")
+        poner(75, "precios", rot,
+              f"Del primer al último precio del período, ponderado por lo comprado · "
+              f"{_cuenta(k['productos_con_suba'], 'producto')} con suba y {_n(k['productos_con_baja'])} con baja",
+              valor=abs(v), formato="pct")
+        subas = [p for p in prods if (p["variacion_precio"] or 0) >= CAMBIO_APRECIABLE]
+        if subas:
+            m = max(subas, key=lambda p: p["variacion_precio"])
+            poner(60, "suba", "La mayor suba de precio",
+                  f"+{_pct(m['variacion_precio'], 1)}: de {_usd(m['precio_primero'])} a {_usd(m['precio_ultimo'])} por unidad",
+                  texto=_corto(m["descripcion"]))
+
+    # 9. Stock sin salidas
+    if k["inmovilizado"] > 0.5:
+        parte = (f" · {_pct(k['inmovilizado'] / k['valor_fin'])} del valor del stock"
+                 if k["valor_fin"] > EPS and k["inmovilizado"] / k["valor_fin"] >= 0.1 else "")
+        poner(65, "quieto", "Stock sin salidas en el período",
+              f"en {_cuenta(k['inmovilizado_productos'], 'producto')} que no "
+              f"{'se usó' if k['inmovilizado_productos'] == 1 else 'se usaron'}{parte}",
+              valor=k["inmovilizado"], formato="usd")
+
+    # 10. Cuándo se retira más
+    sem = out.get("dias_semana") or []
+    total_s = sum(d["salidas"] for d in sem)
+    activos = [d["salidas"] for d in sem if d["salidas"]]
+    if total_s >= 10 and len(activos) >= 2:
+        i = max(range(len(sem)), key=lambda j: sem[j]["salidas"])
+        if sem[i]["salidas"] >= 1.3 * (total_s / len(activos)):
+            poner(30, "dia", "Cuándo se retira más", f"{_pct(sem[i]['salidas'] / total_s)} de las salidas del período",
+                  texto=f"Los {DIAS_PLURAL[i]}")
+
+    # 11. Solicitudes de insumos
+    s = out.get("solicitudes")
+    if s and s["total"]:
+        partes = [f"{_n(s['recibidas'])} recibidas", f"{_n(s['abiertas'])} abiertas"]
+        if s["vencidas"]:
+            partes.append(f"{_n(s['vencidas'])} vencidas")
+        if s["desvio"] is not None and abs(s["desvio"]) >= CAMBIO_APRECIABLE:
+            partes.append(f"lo recibido costó {_pct(abs(s['desvio']))} {'más' if s['desvio'] > 0 else 'menos'} que lo estimado")
+        poner(55, "solicitudes", "Solicitudes de insumos", " · ".join(partes), valor=s["total"], formato="num")
+
+    elegidos = sorted(puntos, key=lambda x: -x[0])[:maximo]
+    orden = {id(p): i for i, (_, p) in enumerate(puntos)}
+    return [p for _, p in sorted(elegidos, key=lambda x: orden[id(x[1])])]

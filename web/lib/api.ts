@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-async function leerError(r: Response): Promise<string> {
+export async function leerError(r: Response): Promise<string> {
   try {
     const j = await r.json();
     if (typeof j?.detail === "string") return j.detail;

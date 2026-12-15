@@ -3,7 +3,7 @@
 Alcance acordado: de Vanguard se traen **solo** dos módulos:
 
 1. **Stock** (submódulo Stock de Logística).
-2. **Comercial → Solicitudes de insumos**, con sus pestañas *Solicitud de insumos*, *Orden Interna* y *Pendientes de aprobación*. **No** se trae *Análisis de insumos* (ni su Panel ni los Reportes en USD). Después de la migración se hizo una pestaña **Análisis de insumos** nueva, propia de este sistema (no es la de Vanguard): todo el stock en el rango de fechas que se elija, con costo FIFO (ver `backend/app/inv/analisis.py`).
+2. **Comercial → Solicitudes de insumos**, con sus pestañas *Solicitud de insumos*, *Orden Interna* y *Pendientes de aprobación*. **No** se trae *Análisis de insumos* (ni su Panel ni los Reportes en USD). Después de la migración se hizo una pestaña **Análisis de insumos** nueva, propia de este sistema (no es la de Vanguard): todo el stock en el rango de fechas que se elija, con costo FIFO (ver `backend/app/inv/analisis.py`). Tiene un resumen del período que arma el servidor según los datos y un reporte para descargar en PDF y Excel (`backend/app/inv/reporte_analisis.py`). Los insumos no se venden: todo se mide a costo de compra, y la importación CSV de Stock ya no lee un precio de venta.
 
 Además se traen los usuarios del login, con sus contraseñas actuales. Lo que ya existe en este sistema (pedidos de repuestos) **no se toca**: queda igual, solo agrupado bajo el menú **Compra de Repuestos**.
 

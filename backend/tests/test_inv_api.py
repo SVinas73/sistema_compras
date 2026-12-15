@@ -140,12 +140,13 @@ def test_importar_y_exportar_csv(usuarios):
     csv = "codigo;descripcion;precio;categoria;stock;stock_minimo;costo\nimp-1;Cinta;1.200,50;Embalaje;4;2;400\n"
     vista = c.post("/api/stock/importar", files={"archivo": ("a.csv", csv.encode())}, data={"moneda": "UYU"}).json()
     assert vista["total"] == 1 and vista["nuevos"] == 1
+    assert "precio" not in vista["mapeo"]          # los insumos no se venden: el precio de venta no se importa
     r = c.post("/api/stock/importar", files={"archivo": ("a.csv", csv.encode())},
                data={"aplicar": "true", "moneda": "UYU"}).json()
     assert r["ok"] == 1 and not r["errores"]
     with SessionLocal() as db:
         p = db.query(Producto).filter(Producto.codigo == "IMP-1").one()
-        assert p.precio == pytest.approx(1200.5 / 40) and p.costo_promedio == 10 and p.stock == 4
+        assert p.precio == 0 and p.costo_promedio == 10 and p.stock == 4
     # Segunda importación: solo stock → ajuste
     csv2 = "codigo;descripcion;stock\nIMP-1;Cinta;6\n"
     assert c.post("/api/stock/importar", files={"archivo": ("b.csv", csv2.encode())},
@@ -311,3 +312,17 @@ def test_analisis_de_insumos(usuarios):
 
     solo = ins.get("/api/insumos/analisis", params={"desde": desde, "categoria": "Oficina"}).json()
     assert solo["productos"] and all(f["categoria"] == "Oficina" for f in solo["productos"])
+    # El resumen del período lo arma el servidor
+    assert a["resumen"] and a["resumen"][0]["id"] == "periodo"
+
+    # Reporte para descargar: PDF y Excel, con los mismos filtros, y queda en la auditoría
+    assert _login("compra@t.uy").get("/api/insumos/analisis/reporte").status_code == 403
+    assert ins.get("/api/insumos/analisis/reporte", params={"formato": "doc"}).status_code == 422
+    r = ins.get("/api/insumos/analisis/reporte", params={"desde": desde, "formato": "pdf"})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert r.content[:5] == b"%PDF-" and "analisis-insumos_" in r.headers["content-disposition"]
+    r = ins.get("/api/insumos/analisis/reporte", params={"desde": desde, "formato": "xlsx", "categoria": "Oficina"})
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    with SessionLocal() as db:
+        reg = db.query(Auditoria).filter(Auditoria.accion == "DESCARGAR_REPORTE_ANALISIS").all()
+        assert len(reg) == 2 and reg[-1].usuario_email == "insumos@t.uy"

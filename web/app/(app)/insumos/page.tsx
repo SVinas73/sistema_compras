@@ -582,7 +582,6 @@ export default function InsumosPagina() {
     <Pagina>
       <Encabezado
         titulo="Insumos"
-        sub="Solicitudes de insumos, órdenes internas y aprobaciones. Todo en dólares."
         acciones={
           acc.puede("insumos.crear") && (
             <Boton variante="primario" icono={<Plus className="size-4" />} onClick={() => setNueva(true)} disabled={!resumen}>

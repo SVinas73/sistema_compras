@@ -526,15 +526,15 @@ def marcar_insumos(aid: str, d: MarcaInsumos, db: Session = Depends(get_db), u: 
 ALIAS = {
     "codigo": ["codigo", "code", "sku", "id", "producto_id", "product_id"],
     "descripcion": ["descripcion", "description", "nombre", "name", "producto", "product"],
-    "precio": ["precio", "price", "precio_venta", "sale_price", "pvp"],
     "categoria": ["categoria", "category", "tipo", "type", "grupo", "group"],
     "stock": ["stock", "cantidad", "quantity", "qty", "inventario", "inventory"],
     "stock_minimo": ["stock_minimo", "min_stock", "minimo", "minimum", "reorder_point"],
     "costo": ["costo", "cost", "precio_compra", "purchase_price", "costo_unitario"],
 }
-PLANTILLA = ("codigo;descripcion;precio;categoria;stock;stock_minimo;costo\n"
-             "PROD-001;Producto de ejemplo;100.00;General;50;10;80.00\n"
-             "PROD-002;Otro producto;250.50;Herramientas;25;5;200.00\n")
+# Sin precio de venta: los insumos no se venden, sólo se compran y se usan.
+PLANTILLA = ("codigo;descripcion;categoria;stock;stock_minimo;costo\n"
+             "PROD-001;Producto de ejemplo;General;50;10;80.00\n"
+             "PROD-002;Otro producto;Herramientas;25;5;200.00\n")
 MAX_CSV = 5 * 1024 * 1024
 
 
@@ -621,8 +621,6 @@ async def importar(archivo: UploadFile = File(...), aplicar: bool = Form(False),
         if len(codigo) > 64 or len(descripcion) > 500:
             res["errores"].append({"fila": f["_fila"], "error": "Código o descripción demasiado largos"})
             continue
-        precio = parse_numero(celda("precio"))
-        precio = a_usd(precio, moneda) if precio is not None else None
         categoria = (celda("categoria") or "").strip()[:64] or None
         stock_csv = parse_numero(celda("stock"))
         min_csv = parse_numero(celda("stock_minimo"))
@@ -634,8 +632,6 @@ async def importar(archivo: UploadFile = File(...), aplicar: bool = Form(False),
                 if p and p.deleted_at is None:
                     antes = snapshot(p)
                     p.descripcion = descripcion
-                    if precio is not None:
-                        p.precio = precio
                     if categoria:
                         p.categoria = categoria
                     nuevo_stock = max(0, int(round(stock_csv))) if stock_csv is not None else None
@@ -658,7 +654,7 @@ async def importar(archivo: UploadFile = File(...), aplicar: bool = Form(False),
                 elif p:
                     raise ValueError("El código pertenece a un producto eliminado")
                 else:
-                    p = Producto(codigo=codigo, descripcion=descripcion, precio=precio or 0,
+                    p = Producto(codigo=codigo, descripcion=descripcion, precio=0,
                                  categoria=categoria or "General", stock=0,
                                  stock_minimo=max(0, int(round(min_csv))) if min_csv is not None else 10,
                                  costo_promedio=costo or 0, creado_por=u.email, creado_at=ahora(),

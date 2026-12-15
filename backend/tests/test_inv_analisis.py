@@ -146,3 +146,77 @@ def test_solicitudes():
     assert out["vencidas"] == 1
     assert out["desvio"] == pytest.approx((155 - 150) / 150)
     assert out["por_proveedor"][0]["proveedor"] == "Prov A" and out["por_proveedor"][0]["recibidas"] == 2
+
+
+def _dataset_resumen():
+    """Dos períodos de 5 días: en el segundo se consume el doble y el precio de A sube."""
+    movs = [
+        A.MovA("A", "entrada", 40, 10.0, _f(1)), A.MovA("B", "entrada", 20, 5.0, _f(1)),
+        A.MovA("A", "salida", 4, None, _f(3), usuario="ana@t.uy"),
+        A.MovA("A", "entrada", 10, 12.0, _f(7)),
+        A.MovA("A", "salida", 8, None, _f(8), usuario="ana@t.uy"),
+        A.MovA("A", "salida", 30, None, _f(9), usuario="beto@t.uy"),
+    ]
+    prods = [_p("A", 8, 10.0, minimo=10), _p("B", 20, 5.0, cat="Oficina")]
+    return prods, movs
+
+
+def test_resumen_elige_segun_los_datos():
+    prods, movs = _dataset_resumen()
+    out = A.analizar(prods, movs, date(2026, 12, 6), date(2026, 12, 10), TZ)
+    puntos = A.resumen(out, hoy=date(2026, 12, 10))
+    ids = [p["id"] for p in puntos]
+    assert ids[0] == "periodo" and len(ids) == len(set(ids)) <= 10
+    por_id = {p["id"]: p for p in puntos}
+    # Consumo con comparación contra el período anterior (4 unidades a US$10 antes)
+    assert por_id["consumo"]["valor"] == pytest.approx(out["kpis"]["consumo"])
+    assert "más que en el período anterior" in por_id["consumo"]["pie"]
+    # A queda debajo del mínimo: aparece para reponer, con su nombre
+    assert por_id["reponer"]["valor"] == 1 and "Producto A" in por_id["reponer"]["pie"]
+    # B no se movió en el período: es stock sin salidas
+    assert por_id["quieto"]["valor"] == pytest.approx(100) and "1 producto que no se usó" in por_id["quieto"]["pie"]
+    # Dos personas retiraron, en plural
+    assert "2 personas retiraron" in por_id["periodo"]["pie"]
+    for p in puntos:
+        assert p["pie"] and p["formato"] in (None, "usd", "num", "pct") and p["tono"] in ("neutro", "sube", "baja")
+        assert (p["valor"] is None) != (p["texto"] is None)
+        for palabra in ("ganancia", "margen", "venta", "vend"):
+            assert palabra not in (p["rotulo"] + p["pie"]).lower()
+
+
+def test_resumen_de_un_periodo_pasado_y_sin_movimientos():
+    prods, movs = _dataset_resumen()
+    # Un período del pasado no habla de reponer (no es el stock de hoy)
+    out = A.analizar(prods, movs, date(2026, 12, 6), date(2026, 12, 10), TZ)
+    assert "reponer" not in {p["id"] for p in A.resumen(out, hoy=date(2026, 12, 20))}
+    # Sin movimientos: lo dice, sin inventar comparaciones
+    vacio = A.analizar(prods, movs, date(2026, 11, 1), date(2026, 11, 5), TZ)
+    puntos = A.resumen(vacio, hoy=date(2026, 11, 5))
+    assert puntos[0]["texto"] == "Sin movimientos"
+    assert not {"consumo", "entro", "precios"} & {p["id"] for p in puntos}
+    # Un máximo chico deja los más importantes, en su orden
+    corto = A.resumen(out, hoy=date(2026, 12, 10), maximo=3)
+    assert [p["id"] for p in corto] == ["periodo", "consumo", "entro"]
+
+
+def test_reporte_pdf_y_excel():
+    import io
+
+    from openpyxl import load_workbook
+
+    from backend.app.inv import reporte_analisis as RA
+    prods, movs = _dataset_resumen()
+    prods.append(A.ProdA("C", '=HYPERLINK("http://x","clic")', "Oficina", None, 3, 0, 2.0, "unidad", None))
+    out = A.analizar(prods, movs, date(2026, 12, 1), date(2026, 12, 10), TZ)
+    out.pop("_reales")
+    out["solicitudes"] = A.analizar_solicitudes([], date(2026, 12, 1), date(2026, 12, 10), "dia", date(2026, 12, 10), {})
+    out["rango"]["hoy"] = "2026-12-10"
+    out["resumen"] = A.resumen(out, hoy=date(2026, 12, 10))
+    info = RA.Info(por="Prueba", categoria=None)
+    pdf = RA.pdf(out, info)
+    assert pdf[:5] == b"%PDF-" and len(pdf) > 10_000
+    libro = load_workbook(io.BytesIO(RA.xlsx(out, info)))
+    assert libro.sheetnames == ["Resumen", "Por período", "Productos", "Categorías", "Quién retira", "Solicitudes"]
+    celdas = [c for fila in libro["Productos"].iter_rows() for c in fila if c.value == '=HYPERLINK("http://x","clic")']
+    assert celdas and all(c.data_type == "s" for c in celdas)      # un texto que parece fórmula queda como texto
+    assert RA.nombre_archivo(out, "pdf") == "analisis-insumos_2026-12-01_2026-12-10.pdf"

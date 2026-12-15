@@ -60,7 +60,7 @@ export default function HerramientasPagina() {
   if (isLoading || !data)
     return (
       <Pagina>
-        <Encabezado titulo="Herramientas" sub="Cargando…" />
+        <Encabezado titulo="Herramientas" />
         <div className="px-8">
           <Cargando alto={380} className="rounded-xl" />
         </div>
@@ -89,7 +89,6 @@ export default function HerramientasPagina() {
     <Pagina>
       <Encabezado
         titulo="Herramientas"
-        sub="Contenedores de herramientas que llegan y cuánto se venden los repuestos de cada máquina. Lo que viene en contenedores sube un poco la compra de los repuestos que se venden seguido; lo principal siempre es lo que vendió cada código."
         acciones={
           <>
             <Boton icono={<Download className="size-4" />} onClick={() => (window.location.href = "/api/archivos/plantilla/compras_herramientas")}>

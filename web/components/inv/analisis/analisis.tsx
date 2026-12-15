@@ -12,13 +12,17 @@ import {
   CalendarRange,
   ChevronDown,
   Download,
+  FileSpreadsheet,
+  FileText,
   Info,
+  Loader2,
   Minus,
   PackageSearch,
   Search,
   TriangleAlert,
 } from "lucide-react";
-import { api, ApiError } from "@/lib/api";
+import { toast } from "sonner";
+import { api, ApiError, leerError } from "@/lib/api";
 import { useAccesos, useDebounce } from "@/lib/hooks";
 import type { AnalisisInsumos, EstadoSolicitud, ProductoAnalisis, PuntoAnalisis } from "@/lib/inv";
 import { compact, cuenta, fechaCorta, num, pct, usd } from "@/lib/format";
@@ -474,6 +478,48 @@ function TablaProductos({ a, onAbrir }: { a: AnalisisInsumos; onAbrir?: (codigo:
 
 /* ───────────── pantalla ───────────── */
 
+const FORMATO_PUNTO: Record<"usd" | "num" | "pct", (v: number) => string> = {
+  usd: (v) => usd(v),
+  num: (v) => num(v),
+  pct: (v) => `${num(v * 100, 1)}%`,
+};
+
+/** Reporte del análisis (PDF o Excel) con los mismos filtros. Se baja como archivo; si falla, avisa. */
+function BotonesReporte({ consulta }: { consulta: string }) {
+  const [bajando, setBajando] = useState<"pdf" | "xlsx" | null>(null);
+  const bajar = async (formato: "pdf" | "xlsx") => {
+    if (bajando) return;
+    setBajando(formato);
+    try {
+      const r = await fetch(`/api/insumos/analisis/reporte?${consulta}&formato=${formato}`, { credentials: "same-origin" });
+      if (!r.ok) throw new ApiError(r.status, await leerError(r));
+      const nombre = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? `analisis-insumos.${formato}`;
+      const url = URL.createObjectURL(await r.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = nombre;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "No se pudo armar el reporte");
+    } finally {
+      setBajando(null);
+    }
+  };
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      <Boton tamano="sm" icono={bajando === "xlsx" ? <Loader2 className="size-3.5 animate-spin" /> : <FileSpreadsheet className="size-3.5" />} onClick={() => bajar("xlsx")} disabled={!!bajando}>
+        Excel
+      </Boton>
+      <Boton tamano="sm" variante="primario" icono={bajando === "pdf" ? <Loader2 className="size-3.5 animate-spin" /> : <FileText className="size-3.5" />} onClick={() => bajar("pdf")} disabled={!!bajando}>
+        {bajando === "pdf" ? "Armando el reporte…" : "Reporte PDF"}
+      </Boton>
+    </div>
+  );
+}
+
 export function PanelAnalisis() {
   const acc = useAccesos();
   const hoy = hoyLocal();
@@ -524,44 +570,20 @@ export function PanelAnalisis() {
     return { filas: filas.map((f) => f.nombre), columnas: a.serie.map((p) => etiquetaIntervalo(p.fecha, g)), valores: filas.map((f) => f.serie) };
   }, [a, g]);
 
-  const escenas = useMemo<Escena[]>(() => {
-    if (!a) return [];
-    const k = a.kpis;
-    const top = a.productos.find((p) => p.consumo > 0);
-    const dif = k.valor_fin - k.valor_inicio;
-    const out: Escena[] = [
-      { id: "periodo", rotulo: rangoTexto(a.rango.desde, a.rango.hasta), valor: k.movimientos, formato: (v) => num(v), pie: `movimientos de stock en ${cuenta(a.rango.dias, "día")}` },
-      {
-        id: "entro",
-        rotulo: "Entró al stock",
-        valor: k.compras + k.altas,
-        formato: (v) => usd(v),
-        pie: `${cuenta(k.compras_u, "unidad", "unidades")} compradas${k.altas > 0.005 ? ` y ${usd(k.altas)} de productos nuevos` : ""}`,
-        tono: "sube",
-      },
-      { id: "salio", rotulo: "Se consumió", valor: k.consumo, formato: (v) => usd(v), pie: `${cuenta(k.consumo_u, "unidad", "unidades")}, cada una al precio al que entró (FIFO)`, tono: "baja" },
-      {
-        id: "valor",
-        rotulo: Math.abs(dif) < 0.5 ? "El valor del stock no cambió" : dif > 0 ? "El valor del stock creció" : "El valor del stock bajó",
-        valor: Math.abs(dif),
-        formato: (v) => usd(v),
-        pie: `De ${usd(k.valor_inicio)} a ${usd(k.valor_fin)} al ${fechaTexto(a.rango.hasta)}`,
-      },
-    ];
-    if (top)
-      out.push({ id: "top", rotulo: "Lo que más se consumió", texto: top.descripcion, pie: `${usd(top.consumo)} · ${pct(top.consumo / (k.consumo || 1))} del consumo del período` });
-    if (k.variacion_precios != null)
-      out.push({
-        id: "precios",
-        rotulo: Math.abs(k.variacion_precios) < 0.0005 ? "Los precios de compra se mantuvieron" : k.variacion_precios > 0 ? "Los precios de compra subieron" : "Los precios de compra bajaron",
-        valor: Math.abs(k.variacion_precios) * 100,
-        formato: (v) => `${num(v, 1)}%`,
-        pie: `Del primer al último precio, ponderado por lo comprado · ${cuenta(k.productos_con_suba, "producto")} con suba y ${num(k.productos_con_baja)} con baja`,
-      });
-    if (k.inmovilizado > 0.5)
-      out.push({ id: "quieto", rotulo: "Stock sin salidas en el período", valor: k.inmovilizado, formato: (v) => usd(v), pie: `${cuenta(k.inmovilizado_productos, "producto")} con stock no se movieron` });
-    return out;
-  }, [a]);
+  // El resumen lo arma el servidor según los datos del período (el mismo que va en el reporte PDF)
+  const escenas = useMemo<Escena[]>(
+    () =>
+      (a?.resumen ?? []).map((p) => ({
+        id: p.id,
+        rotulo: p.rotulo,
+        valor: p.valor ?? undefined,
+        formato: p.formato ? FORMATO_PUNTO[p.formato] : undefined,
+        texto: p.texto ?? undefined,
+        pie: p.pie,
+        tono: p.tono,
+      })),
+    [a],
+  );
 
   const etiquetaProducto = useMemo(() => {
     const m = new Map(a?.productos.map((p) => [p.codigo, `${p.codigo} · ${p.descripcion}`]) ?? []);
@@ -672,11 +694,14 @@ export function PanelAnalisis() {
   return (
     <div className={cn("space-y-4 transition-opacity", isFetching && "opacity-80")}>
       {filtros}
-      <p className="-mt-1 text-[12.5px] text-ink-3">
-        {rangoTexto(a.rango.desde, a.rango.hasta)} · {cuenta(a.rango.dias, "día")} · comparado con {rangoTexto(a.rango.previo_desde, a.rango.previo_hasta)}
-        {categoria ? ` · categoría ${categoria}` : ""}
-        {almacen ? ` · ${almacen === "sin" ? "sin almacén" : (a.opciones.almacenes.find((x) => x.id === almacen)?.nombre ?? "")}` : ""}
-      </p>
+      <div className="-mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <p className="text-[12.5px] text-ink-3">
+          {rangoTexto(a.rango.desde, a.rango.hasta)} · {cuenta(a.rango.dias, "día")} · comparado con {rangoTexto(a.rango.previo_desde, a.rango.previo_hasta)}
+          {categoria ? ` · categoría ${categoria}` : ""}
+          {almacen ? ` · ${almacen === "sin" ? "sin almacén" : (a.opciones.almacenes.find((x) => x.id === almacen)?.nombre ?? "")}` : ""}
+        </p>
+        <BotonesReporte consulta={params.toString()} />
+      </div>
 
       {vacio ? (
         <Card>

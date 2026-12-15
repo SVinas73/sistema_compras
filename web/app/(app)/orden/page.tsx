@@ -369,7 +369,7 @@ function OrdenInner() {
                   ) : (
                     <>{num(filas.length)} repuestos sugeridos</>
                   )}{" "}
-                  con ventas hasta <span className="capitalize">{mesLargo(data.datos_hasta)}</span>. Ajustá cantidades, aprobá y exportá.
+                  con ventas hasta <span className="capitalize">{mesLargo(data.datos_hasta)}</span>.
                   {lim?.limite != null && lim.fuera > 0 && (
                     <button
                       onClick={() => setVerFuera(true)}
