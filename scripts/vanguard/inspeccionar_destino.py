@@ -44,7 +44,7 @@ def main() -> int:
             rep["servidor"] = c.fetchone()[0]
             c.execute("""SELECT table_schema, table_name FROM information_schema.tables
                          WHERE table_type='BASE TABLE' AND table_schema NOT IN
-                         ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg\_%'
+                         ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg!_%' ESCAPE '!'
                          ORDER BY 1,2""")
             tablas = c.fetchall()
             rep["tablas"] = {}

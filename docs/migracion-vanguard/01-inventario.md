@@ -157,3 +157,35 @@ La conexión a la base de Vanguard **no pasa por el chat**:
   - terminar la copia y verificarla;
   - copiar las imágenes del bucket `productos`.
 - **Usuarios:** quedan solo 5 (los 4 pedidos más la cuenta personal del dueño). El resto de los usuarios de este sistema se **borra**. Esto se hace en la etapa 3, mostrando antes el plan. Los emails no se guardan en el repositorio: se cargan desde la pantalla de administración o con una variable de entorno.
+
+## 8. Lo que mostró la base real (inspección en solo lectura, 15/12/2026)
+
+**Vanguard (origen).** Postgres 17, una sola organización.
+
+| Tabla | Filas | Nota |
+|---|---|---|
+| productos | 209 | 202 en UYU y 7 en USD; 15 borrados con `deleted_at` |
+| almacenes | 3 | 1 activo (principal y de insumos); 2 inactivos |
+| movimientos | 669 | El CHECK solo permite `entrada` y `salida`: los `ajuste` que intenta el código fallan sin avisar |
+| lotes | 246 | 243 sin moneda (se usa la del producto) y 3 en UYU |
+| historial_costos / historial_precios | 2 / 3 | |
+| solicitudes_insumos / items | 10 / 11 | 5 pendientes, 3 cerradas, 2 canceladas |
+| org_categorias_insumos_routing | 1 | |
+| email_outbox | 12 | Todos de solicitudes |
+| notificaciones | 225 | 74 son de solicitudes |
+| auditoria | 883 | 868 son de tablas del alcance |
+| users | 8 | Todos con rol admin, hash bcrypt y sin 2FA |
+| imagenes_productos | 0 | Los buckets de Storage están vacíos: no hay imágenes que copiar |
+| reservas_stock / proveedores | 0 / 0 | |
+| wms_ubicaciones / wms_stock_ubicacion | 120 / 1 | |
+| tipos_cambio | 2 | USD→UYU 40 |
+
+Otros hallazgos de Vanguard:
+- Las políticas RLS están abiertas a cualquiera (`Allow all access`). Este problema no se traslada.
+- Los triggers de esas tablas solo actualizan `updated_at`; no hay lógica de stock oculta en la base.
+
+**sistema_compras (destino).**
+- Solo tiene las 10 tablas propias; ningún nombre choca con las tablas de Vanguard.
+- No hay RLS en ninguna tabla. Conviene activarlo sin políticas, porque el servidor entra con el usuario dueño y no lo necesita.
+- Tiene 2 usuarios, y los dos están entre los 5 pedidos, así que no hay usuarios que borrar.
+- De los 5 usuarios pedidos, 4 existen en Vanguard. El quinto no existe en ninguna de las dos bases.
