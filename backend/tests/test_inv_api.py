@@ -1,4 +1,6 @@
 """Stock, Insumos, permisos por usuario y auditoría (API completa sobre SQLite)."""
+from datetime import date, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -100,12 +102,19 @@ def test_flujo_stock_en_dolares(usuarios):
     with SessionLocal() as db:
         lotes = sorted((l.costo_unitario, l.cantidad_disponible) for l in db.query(Lote).filter(Lote.codigo == "PAP-001"))
         assert lotes == [(10, 2), (20, 5)]
+        # La salida se valúa FIFO: 3 u del lote de US$ 10
+        salida = (db.query(Auditoria).filter(Auditoria.codigo == "PAP-001", Auditoria.accion == "SALIDA").one())
+        assert salida.datos_nuevos["costo_salida_fifo"] == 30
         notas = [m.notas for m in db.query(Movimiento).filter(Movimiento.codigo == "PAP-001")]
         assert "Factura: A-123" in notas and "Stock inicial al crear producto" in notas
     res = c.get("/api/stock/resumen").json()
     p = next(x for x in res["productos"] if x["codigo"] == "PAP-001")
     assert p["stock"] == 7 and p["valor"] == 2 * 10 + 5 * 20 and p["ultima_compra"] == 20 and p["es_insumo"]
     h = c.get("/api/stock/productos/PAP-001/historial").json()
+    assert h["producto"]["valor_fifo"] == 120 and h["producto"]["fuente_valor"] == "fifo"
+    exp = c.get("/api/stock/exportar.csv").text
+    fila = next(l for l in exp.splitlines() if l.startswith("PAP-001;"))
+    assert fila.split(";")[8:10] == ["120,00", "17,14"]
     assert h["ultima"] == 20 and h["anterior"] == 10 and h["variacion"] == pytest.approx(100.0)
     # Edición: precio en pesos queda en dólares + historial de precios; stock directo → ajuste
     assert c.patch("/api/stock/productos/PAP-001", json={"precio": 80, "moneda": "UYU", "stock": 9}).status_code == 200
@@ -270,3 +279,35 @@ def test_auditoria_global(usuarios):
     assert all(f["fecha"] and f["usuario"] for f in filas)
     solo = admin.get("/api/auditoria", params={"modulo": "insumos"}).json()["filas"]
     assert solo and all(f["modulo"] == "insumos" for f in solo)
+
+
+def test_analisis_de_insumos(usuarios):
+    """La pestaña Análisis: todo el stock del período, con FIFO, y el puente que cierra."""
+    assert _login("compra@t.uy").get("/api/insumos/analisis").status_code == 403
+    ins = _login("insumos@t.uy")
+    assert ins.get("/api/insumos/analisis", params={"desde": "2026-12-10", "hasta": "2026-12-01"}).status_code == 422
+    assert ins.get("/api/insumos/analisis", params={"desde": "1990-01-01", "hasta": "2026-12-01"}).status_code == 422
+    assert ins.get("/api/insumos/analisis", params={"categoria": "x" * 65}).status_code == 422
+    # Un intento de inyección en un filtro es solo un texto que no coincide con nada
+    r = ins.get("/api/insumos/analisis", params={"categoria": "' OR 1=1 --"})
+    assert r.status_code == 200 and r.json()["kpis"]["productos"] == 0
+
+    desde = (date.today() - timedelta(days=400)).isoformat()
+    r = ins.get("/api/insumos/analisis", params={"desde": desde})
+    assert r.status_code == 200, r.text
+    a = r.json()
+    for clave in ("rango", "kpis", "previo", "serie", "puente", "categorias", "almacenes", "productos", "abc",
+                  "cobertura", "personas", "solicitudes", "calidad", "opciones"):
+        assert clave in a
+    assert a["rango"]["granularidad"] == "mes"
+    pasos = {p["id"]: p["valor"] for p in a["puente"]}
+    assert pasos["inicio"] + pasos["compras"] + pasos["altas"] + pasos["ajustes"] + pasos["consumo"] \
+        + pasos["bajas"] == pytest.approx(pasos["fin"], abs=1e-6)
+    assert a["kpis"]["consumo"] > 0 and a["kpis"]["compras"] > 0
+    # Con datos que nacieron en este sistema, lo reconstruido coincide con la pantalla de Stock
+    assert a["calidad"]["diferencia_stock_hoy"] == pytest.approx(0, abs=0.01)
+    assert a["solicitudes"]["total"] >= 1
+    assert any(c["nombre"] == "Oficina" for c in a["categorias"])
+
+    solo = ins.get("/api/insumos/analisis", params={"desde": desde, "categoria": "Oficina"}).json()
+    assert solo["productos"] and all(f["categoria"] == "Oficina" for f in solo["productos"])

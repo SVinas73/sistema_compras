@@ -35,8 +35,11 @@ import { Cargando, Vacio } from "@/components/ui/vacio";
 import { FormSolicitud } from "@/components/inv/insumos-solicitud";
 import { DetalleSolicitud, PillEstado } from "@/components/inv/insumos-detalle";
 import { BuscadorProducto, CampoEmails } from "@/components/inv/entradas";
+import { PanelAnalisis } from "@/components/inv/analisis/analisis";
 
-type Tab = "solicitudes" | "orden" | "pendientes" | "avisos";
+type Tab = "solicitudes" | "orden" | "pendientes" | "analisis" | "avisos";
+const TABS: Tab[] = ["solicitudes", "orden", "pendientes", "analisis", "avisos"];
+const esTab = (t: string | null): t is Tab => !!t && (TABS as string[]).includes(t);
 const ap = (i: number) => ({
   initial: { opacity: 0, y: 8 },
   animate: { opacity: 1, y: 0 },
@@ -539,7 +542,7 @@ export default function InsumosPagina() {
   const { data: sols } = useSolicitudes();
 
   const tabUrl = params.get("tab");
-  const [tab, setTab] = useState<Tab>(tabUrl === "pendientes" || tabUrl === "orden" || tabUrl === "avisos" ? tabUrl : "solicitudes");
+  const [tab, setTab] = useState<Tab>(esTab(tabUrl) ? tabUrl : "solicitudes");
   const [abierta, setAbierta] = useState<string | null>(params.get("solicitud"));
   const [nueva, setNueva] = useState(params.get("nueva") === "1");
   const [editando, setEditando] = useState<Solicitud | null>(null);
@@ -549,7 +552,7 @@ export default function InsumosPagina() {
     if (s) setAbierta(s);
     if (params.get("nueva") === "1") setNueva(true);
     const t = params.get("tab");
-    if (t === "pendientes" || t === "orden" || t === "avisos" || t === "solicitudes") setTab(t);
+    if (esTab(t)) setTab(t);
   }, [params]);
 
   const cambiarTab = (t: Tab) => {
@@ -594,6 +597,7 @@ export default function InsumosPagina() {
               { valor: "solicitudes" as const, label: "Solicitud de insumos" },
               { valor: "orden" as const, label: "Orden interna" },
               { valor: "pendientes" as const, label: "Pendientes de aprobación", contador: itemsPendientes || undefined },
+              { valor: "analisis" as const, label: "Análisis de insumos" },
               ...(configura ? [{ valor: "avisos" as const, label: "Avisos por categoría" }] : []),
             ]}
             valor={tab === "avisos" && !configura ? "solicitudes" : tab}
@@ -606,6 +610,7 @@ export default function InsumosPagina() {
         {tab === "solicitudes" && <Solicitudes onAbrir={setAbierta} />}
         {tab === "pendientes" && <Pendientes onAbrir={setAbierta} />}
         {tab === "orden" && (resumen ? <OrdenInterna resumen={resumen} /> : <Cargando alto={300} />)}
+        {tab === "analisis" && <PanelAnalisis />}
         {tab === "avisos" && configura && (resumen ? <AvisosCategoria resumen={resumen} /> : <Cargando alto={200} />)}
       </div>
 

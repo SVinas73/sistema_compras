@@ -74,9 +74,17 @@ export function HistorialStock({ codigo, onCerrar }: { codigo: string | null; on
           <Cargando alto={320} />
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               {[
                 { l: "Stock", v: num(h.producto.stock) },
+                {
+                  l: "Valor en stock",
+                  v: (
+                    <span title={h.producto.fuente_valor === "fifo" ? "FIFO: cada unidad al precio del lote en que entró" : "Al costo promedio (sin lotes)"}>
+                      {usd(h.producto.valor_fifo ?? 0, true)}
+                    </span>
+                  ),
+                },
                 { l: "Costo promedio", v: usd(h.producto.costo_promedio, true) },
                 { l: "Última compra", v: h.ultima != null ? usd(h.ultima, true) : "—" },
                 {

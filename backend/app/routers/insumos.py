@@ -12,7 +12,7 @@ import time
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from ..accesos import accesos_de, requiere_modulo, tiene_permiso
 from ..auditoria import registrar_auditoria
 from ..db import get_db
+from ..inv import analisis as A
 from ..inv import email as EM
 from ..inv import notificaciones as N
 from ..inv.costeo import a_usd, calcular_costo_promedio, js_round
@@ -29,7 +30,7 @@ from ..inv.proveedores import OTRO, PROVEEDORES, VALORES, es_restringido, label_
 from ..models import Usuario, ahora
 from ..models_inv import (Almacen, HistorialCosto, InsumoRouting, Movimiento, Producto, SolicitudInsumo,
                           SolicitudItem)
-from .stock import crear_lote, es_almacen_insumos, registrar_movimiento
+from .stock import _valuar, crear_lote, es_almacen_insumos, registrar_movimiento
 
 router = APIRouter(prefix="/insumos", tags=["insumos"])
 ver_insumos = requiere_modulo("insumos")
@@ -144,6 +145,70 @@ def listar(estado: str | None = None, categoria: str | None = None, limite: int 
     sols = q.order_by(SolicitudInsumo.created_at.desc()).limit(max(1, min(limite, 500))).all()
     items = _items_de(db, [s.id for s in sols])
     return {"solicitudes": [solicitud_out(s, items.get(s.id, [])) for s in sols]}
+
+
+@router.get("/analisis")
+def analisis(desde: date | None = None, hasta: date | None = None,
+             almacen: str | None = Query(default=None, max_length=64),
+             categoria: str | None = Query(default=None, max_length=64),
+             db: Session = Depends(get_db), _=Depends(ver_insumos)):
+    """Análisis de todo el stock (insumos) en el rango elegido, con costo FIFO.
+
+    Rango por defecto: los últimos 30 días. `almacen`: id de almacén o «sin»
+    (productos sin almacén). `categoria`: categoría de producto."""
+    hoy = _hoy()
+    hasta = min(hasta or hoy, hoy)
+    desde = desde or (hasta - timedelta(days=29))
+    if desde > hasta:
+        raise HTTPException(422, "La fecha «desde» tiene que ser anterior a «hasta»")
+    if (hasta - desde).days + 1 > A.MAX_DIAS:
+        raise HTTPException(422, "El rango puede tener como máximo 10 años")
+
+    alm = {a.id: a for a in db.query(Almacen).all()}
+    q = db.query(Producto)
+    if almacen == "sin":
+        q = q.filter(Producto.almacen_id.is_(None))
+    elif almacen:
+        q = q.filter(Producto.almacen_id == almacen)
+    if categoria:
+        q = q.filter(Producto.categoria == categoria)
+    prods = q.all()
+    codigos = {p.codigo for p in prods}
+    movs = [m for m in db.query(Movimiento).order_by(Movimiento.created_at.asc()).all() if m.codigo in codigos]
+    out = A.analizar(
+        [A.ProdA(p.codigo, p.descripcion, p.categoria, p.almacen_id, int(p.stock or 0), int(p.stock_minimo or 0),
+                 float(p.costo_promedio or 0), p.unidad or "unidad", p.deleted_at) for p in prods],
+        [A.MovA(m.codigo, m.tipo, int(m.cantidad or 0), float(m.costo_compra) if m.costo_compra is not None else None,
+                m.created_at, m.notas, m.usuario_email) for m in movs],
+        desde, hasta, EM.TZ_UY, {k: a.nombre for k, a in alm.items()})
+    reales = out.pop("_reales")
+
+    # Conciliación con la pantalla de Stock (que valúa con los lotes guardados) cuando el período llega a hoy
+    if hasta == hoy:
+        oficial = _valuar(db, [p for p in prods if p.deleted_at is None]).total
+        out["calidad"]["valor_stock_hoy"] = oficial
+        out["calidad"]["diferencia_stock_hoy"] = oficial - out["kpis"]["valor_fin"]
+
+    sols = db.query(SolicitudInsumo).all()
+    items = _items_de(db, [s.id for s in sols])
+    filas = [{"numero": s.numero, "estado": s.estado, "categoria": s.categoria,
+              "proveedor": label_proveedor(s.proveedor, s.proveedor_nombre) if s.proveedor else None,
+              "fecha": A._utc(s.fecha_solicitud or s.created_at).astimezone(EM.TZ_UY).date(),
+              "fecha_limite": s.fecha_limite, "fecha_ingreso": s.fecha_ingreso,
+              "estimado": sum(float(i.cantidad or 0) * float(i.costo_estimado or 0) for i in items.get(s.id, []))}
+             for s in sols]
+    out["solicitudes"] = A.analizar_solicitudes(filas, desde, hasta, out["rango"]["granularidad"], hoy, reales)
+
+    primero = db.query(func.min(Movimiento.created_at)).scalar()
+    out["rango"]["hoy"] = hoy.isoformat()
+    out["rango"]["primer_dato"] = (A._utc(primero).astimezone(EM.TZ_UY).date().isoformat() if primero else None)
+    out["filtros"] = {"almacen": almacen, "categoria": categoria}
+    out["opciones"] = {
+        "almacenes": [{"id": a.id, "nombre": a.nombre} for a in sorted(alm.values(), key=lambda a: a.nombre.lower())
+                      if a.activo],
+        "categorias": sorted({c for (c,) in db.query(Producto.categoria).distinct() if c}, key=str.lower),
+    }
+    return out
 
 
 @router.get("/solicitudes/{sid}")
