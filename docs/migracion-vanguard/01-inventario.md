@@ -128,7 +128,7 @@ Este sistema usa `usuarios`, `archivos`, `corridas`, `ajustes`, `orden_config`, 
 | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO` | **Sí**, en Render (para los emails de solicitudes) |
 | `NEXT_PUBLIC_APP_URL` | Sí, como `SC_APP_URL` (links en los emails) |
 | `CRON_SECRET` | **Sí**, como `SC_CRON_SECRET`, en Render y en GitHub (el aviso diario corre en GitHub Actions) |
-| `AUDIT_HMAC_KEY` | **Sí**, el **mismo valor** que en Vanguard, para que la cadena de auditoría siga verificable |
+| `AUDIT_HMAC_KEY` | **No.** Los registros copiados conservan su hash tal cual y el sistema nuevo no lo usa (ver `02-copia-y-corte.md`) |
 | `PII_ENCRYPTION_KEY` | No (solo cifra datos de clientes, que no se migran) |
 | *nuevo* `VANGUARD_DB_URL` | Solo durante la migración, como secreto de GitHub. Se usa en modo solo lectura |
 
