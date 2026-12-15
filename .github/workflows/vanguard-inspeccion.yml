@@ -1,0 +1,29 @@
+name: Vanguard - inspeccionar esquema (solo lectura)
+
+# Lee la estructura real de la base de Vanguard para planificar la migración.
+# La conexión es de SOLO LECTURA: el script corta si no lo confirma el servidor.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/epic-maxwell-548oeu]
+    paths:
+      - scripts/vanguard/inspeccionar.py
+      - .github/workflows/vanguard-inspeccion.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspeccionar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "psycopg[binary]==3.*"
+      - name: Inspeccionar
+        env:
+          VANGUARD_DB_URL: ${{ secrets.VANGUARD_DB_URL }}
+        run: python scripts/vanguard/inspeccionar.py
