@@ -69,9 +69,12 @@ def crear_lote(db: Session, codigo: str, cantidad: int, costo: float, usuario: s
                 costo_unitario=costo or 0, fecha_compra=ahora(), usuario=usuario, notas=notas))
 
 
-def consumir_lotes(db: Session, codigo: str, cantidad: int):
-    """Salida: descuenta de los lotes más viejos primero (FIFO)."""
+def consumir_lotes(db: Session, codigo: str, cantidad: int, costo_promedio: float = 0.0) -> float:
+    """Salida: descuenta de los lotes más viejos primero (FIFO) y devuelve lo que
+    costaron esas unidades (cada una al precio de su lote; las que no tienen lote,
+    al costo promedio)."""
     resto = cantidad
+    costo = 0.0
     lotes = (db.query(Lote).filter(Lote.codigo == codigo, Lote.cantidad_disponible > 0)
              .order_by(Lote.fecha_compra.asc(), Lote.created_at.asc()).all())
     for l in lotes:
@@ -79,7 +82,9 @@ def consumir_lotes(db: Session, codigo: str, cantidad: int):
             break
         quita = min(resto, l.cantidad_disponible)
         l.cantidad_disponible -= quita
+        costo += quita * float(l.costo_unitario or 0)
         resto -= quita
+    return costo + max(0, resto) * float(costo_promedio or 0)
 
 
 def registrar_movimiento(db: Session, usuario: str, p: Producto, tipo: str, cantidad: int,
@@ -94,7 +99,8 @@ def registrar_movimiento(db: Session, usuario: str, p: Producto, tipo: str, cant
         p.stock = stock_ant + cantidad
         p.costo_promedio = calcular_costo_promedio(stock_ant, costo_ant, cantidad, costo)
     else:
-        consumir_lotes(db, p.codigo, cantidad)
+        costo_fifo = consumir_lotes(db, p.codigo, min(cantidad, stock_ant), costo_ant)
+        extra_audit = {**(extra_audit or {}), "costo_salida_fifo": round(costo_fifo, 6)}
         p.stock = max(0, stock_ant - cantidad)
     p.actualizado_por, p.actualizado_at = usuario, ahora()
     mov = Movimiento(producto_id=p.id, codigo=p.codigo, tipo=tipo, cantidad=cantidad, costo_compra=costo,
@@ -152,19 +158,26 @@ def producto_out(p: Producto, alm: dict[str, Almacen], ultimas: dict[str, float]
             "actualizado_por": p.actualizado_por}
 
 
+def _valuar(db: Session, prods: list[Producto]):
+    """Valuación FIFO: cada unidad al precio del lote en que entró (con promedio si no tiene lote)."""
+    alm = {a.id: a for a in _almacenes(db, solo_activos=False)}
+    codigos = {p.codigo for p in prods}
+    lotes = [l for l in db.query(Lote).filter(Lote.cantidad_disponible > 0).all() if l.codigo in codigos]
+    return valuar_inventario(
+        [ProductoV(p.codigo, p.stock or 0, p.costo_promedio or 0, p.stock_minimo or 0, p.categoria, p.almacen_id,
+                   alm[p.almacen_id].nombre if p.almacen_id in alm else None,
+                   alm[p.almacen_id].codigo if p.almacen_id in alm else None) for p in prods],
+        [LoteV(l.codigo, l.cantidad_disponible, l.costo_unitario or 0,
+               l.fecha_compra.isoformat() if l.fecha_compra else None) for l in lotes])
+
+
 @router.get("/resumen")
 def resumen(db: Session = Depends(get_db), u: Usuario = Depends(ver_stock)):
     """Todo lo que necesita la pantalla de Stock: almacenes, productos, KPIs y valuación."""
     almacenes = _almacenes(db, solo_activos=False)
     alm = {a.id: a for a in almacenes}
     prods = (db.query(Producto).filter(Producto.deleted_at.is_(None)).order_by(Producto.codigo.asc()).all())
-    lotes = db.query(Lote).filter(Lote.cantidad_disponible > 0).all()
-    val = valuar_inventario(
-        [ProductoV(p.codigo, p.stock or 0, p.costo_promedio or 0, p.stock_minimo or 0, p.categoria, p.almacen_id,
-                   alm[p.almacen_id].nombre if p.almacen_id in alm else None,
-                   alm[p.almacen_id].codigo if p.almacen_id in alm else None) for p in prods],
-        [LoteV(l.codigo, l.cantidad_disponible, l.costo_unitario or 0,
-               l.fecha_compra.isoformat() if l.fecha_compra else None) for l in lotes])
+    val = _valuar(db, prods)
     valores = {f["codigo"]: f["valor"] for f in val.por_producto}
     ultimas, ubic = _ultimas_compras(db), _ubicaciones(db)
     cats = sorted({p.categoria for p in prods if p.categoria} | set(CATEGORIAS_BASE), key=str.lower)
@@ -202,8 +215,9 @@ def historial(codigo: str, db: Session = Depends(get_db), _=Depends(ver_stock)):
     ultima = compras[0][1] if compras else None
     anterior = compras[1][1] if len(compras) > 1 else None
     lotes = (db.query(Lote).filter(Lote.codigo == p.codigo).order_by(Lote.fecha_compra.desc()).limit(100).all())
+    fifo = _valuar(db, [p]).por_producto[0]
     return {"producto": {"codigo": p.codigo, "descripcion": p.descripcion, "costo_promedio": p.costo_promedio,
-                         "stock": p.stock},
+                         "stock": p.stock, "valor_fifo": fifo["valor"], "fuente_valor": fifo["fuente"]},
             "eventos": eventos,
             "compras": [{"fecha": f, "costo": c} for f, c in compras],
             "ultima": ultima, "anterior": anterior,
@@ -676,17 +690,24 @@ def exportar(almacen: str | None = None, db: Session = Depends(get_db), u: Usuar
     elif almacen:
         q = q.filter(Producto.almacen_id == almacen)
     ultimas = _ultimas_compras(db)
+    prods = q.order_by(Producto.codigo.asc()).all()
+    valores = {f["codigo"]: f for f in _valuar(db, prods).por_producto}
     out = io.StringIO()
     w = csv.writer(out, delimiter=";")
     w.writerow(["Código", "Descripción", "Categoría", "Almacén", "Costo promedio (US$)", "Última compra (US$)",
-                "Stock", "Stock Mínimo"])
+                "Stock", "Stock Mínimo", "Valor en stock FIFO (US$)", "Costo unitario FIFO (US$)"])
 
     def n(v):
         return "" if v is None else f"{float(v):.2f}".replace(".", ",")
-    for p in q.order_by(Producto.codigo.asc()):
+    total = 0.0
+    for p in prods:
         a = alm.get(p.almacen_id)
+        v = valores.get(p.codigo, {}).get("valor") or 0.0
+        total += v
         w.writerow([_seguro(p.codigo), _seguro(p.descripcion), _seguro(p.categoria), _seguro(a.nombre if a else ""),
-                    n(p.costo_promedio), n(ultimas.get(p.codigo)), p.stock, p.stock_minimo])
+                    n(p.costo_promedio), n(ultimas.get(p.codigo)), p.stock, p.stock_minimo,
+                    n(v), n(v / p.stock) if (p.stock or 0) > 0 else ""])
+    w.writerow(["TOTAL", "", "", "", "", "", sum(p.stock or 0 for p in prods), "", n(total), ""])
     registrar_auditoria(db, u, "productos", "EXPORTAR_CSV", None, None, {"almacen": almacen or "todos"})
     db.commit()
     nombre = f"stock_{date.today().isoformat()}.csv"

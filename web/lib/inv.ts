@@ -91,7 +91,15 @@ export interface EventoHistorial {
 }
 
 export interface HistorialProducto {
-  producto: { codigo: string; descripcion: string; costo_promedio: number; stock: number };
+  producto: {
+    codigo: string;
+    descripcion: string;
+    costo_promedio: number;
+    stock: number;
+    /** Valor de lo que hay en stock, FIFO (cada unidad al costo de su lote). */
+    valor_fifo?: number;
+    fuente_valor?: "fifo" | "promedio" | "sin_valuar";
+  };
   eventos: EventoHistorial[];
   compras: { fecha: string; costo: number }[];
   ultima: number | null;

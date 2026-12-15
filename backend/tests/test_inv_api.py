@@ -100,12 +100,19 @@ def test_flujo_stock_en_dolares(usuarios):
     with SessionLocal() as db:
         lotes = sorted((l.costo_unitario, l.cantidad_disponible) for l in db.query(Lote).filter(Lote.codigo == "PAP-001"))
         assert lotes == [(10, 2), (20, 5)]
+        # La salida se valúa FIFO: 3 u del lote de US$ 10
+        salida = (db.query(Auditoria).filter(Auditoria.codigo == "PAP-001", Auditoria.accion == "SALIDA").one())
+        assert salida.datos_nuevos["costo_salida_fifo"] == 30
         notas = [m.notas for m in db.query(Movimiento).filter(Movimiento.codigo == "PAP-001")]
         assert "Factura: A-123" in notas and "Stock inicial al crear producto" in notas
     res = c.get("/api/stock/resumen").json()
     p = next(x for x in res["productos"] if x["codigo"] == "PAP-001")
     assert p["stock"] == 7 and p["valor"] == 2 * 10 + 5 * 20 and p["ultima_compra"] == 20 and p["es_insumo"]
     h = c.get("/api/stock/productos/PAP-001/historial").json()
+    assert h["producto"]["valor_fifo"] == 120 and h["producto"]["fuente_valor"] == "fifo"
+    exp = c.get("/api/stock/exportar.csv").text
+    fila = next(l for l in exp.splitlines() if l.startswith("PAP-001;"))
+    assert fila.split(";")[8:10] == ["120,00", "17,14"]
     assert h["ultima"] == 20 and h["anterior"] == 10 and h["variacion"] == pytest.approx(100.0)
     # Edición: precio en pesos queda en dólares + historial de precios; stock directo → ajuste
     assert c.patch("/api/stock/productos/PAP-001", json={"precio": 80, "moneda": "UYU", "stock": 9}).status_code == 200

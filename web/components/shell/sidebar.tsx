@@ -276,9 +276,12 @@ function GrupoCompras({ colapsado, path }: { colapsado: boolean; path: string })
           aria-expanded={visible}
           disabled={dentro}
           title="Compra de Repuestos"
-          className="group flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-[12.5px] font-semibold tracking-[-0.005em] text-ink transition-colors hover:bg-surface-3/70 disabled:cursor-default disabled:hover:bg-transparent"
+          className={cn(
+            "group flex h-8 w-full items-center gap-2.5 rounded-lg pl-2.5 pr-1.5 text-[13px] font-medium transition-colors hover:bg-surface-3/70 disabled:cursor-default disabled:hover:bg-transparent",
+            dentro ? "text-ink" : "text-ink-2 hover:text-ink",
+          )}
         >
-          <ShoppingCart className="size-4 shrink-0 text-accent-strong" />
+          <ShoppingCart className={cn("size-4 shrink-0", dentro ? "text-accent-strong" : "text-ink-3 group-hover:text-ink-2")} />
           <span className="flex-1 whitespace-nowrap text-left">Compra de Repuestos</span>
           {!dentro && <ChevronDown className={cn("size-3.5 shrink-0 text-ink-3 transition-transform", !visible && "-rotate-90")} />}
         </button>
