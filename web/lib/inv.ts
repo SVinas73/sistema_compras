@@ -228,3 +228,155 @@ export interface FilaAuditoria {
   despues: unknown;
   ip: string | null;
 }
+
+/* ───────────── Análisis de insumos (todo el stock, costo FIFO) ───────────── */
+
+export interface PeriodoAnalisis {
+  valor_inicio: number;
+  valor_fin: number;
+  valor_promedio: number;
+  compras: number;
+  compras_u: number;
+  altas: number;
+  consumo: number;
+  consumo_u: number;
+  ajustes: number;
+  bajas: number;
+  movimientos: number;
+  consumo_diario: number;
+  rotacion_anual: number | null;
+  dias_inventario: number | null;
+}
+
+export interface KpisAnalisis extends PeriodoAnalisis {
+  unidades_inicio: number;
+  unidades_fin: number;
+  productos: number;
+  productos_con_stock: number;
+  productos_con_consumo: number;
+  criticos: number;
+  inmovilizado: number;
+  inmovilizado_productos: number;
+  variacion_precios: number | null;
+  productos_con_suba: number;
+  productos_con_baja: number;
+  productos_con_precio: number;
+  personas: number;
+}
+
+export interface PuntoAnalisis {
+  fecha: string;
+  hasta: string;
+  valor: number;
+  valor_previo: number;
+  unidades: number;
+  compras: number;
+  compras_previo: number;
+  consumo: number;
+  consumo_previo: number;
+  compras_u: number;
+  consumo_u: number;
+  movimientos: number;
+}
+
+export interface ProductoAnalisis {
+  codigo: string;
+  descripcion: string;
+  categoria: string;
+  unidad: string;
+  almacen_id: string | null;
+  almacen: string | null;
+  eliminado: boolean;
+  stock: number;
+  valor: number;
+  valor_inicio: number;
+  costo_unitario: number | null;
+  stock_minimo: number;
+  critico: boolean;
+  consumo_u: number;
+  consumo: number;
+  salidas: number;
+  compras_u: number;
+  compras: number;
+  costo_salida: number | null;
+  cobertura_dias: number | null;
+  precio_primero: number | null;
+  precio_ultimo: number | null;
+  precio_min: number | null;
+  precio_max: number | null;
+  compras_con_precio: number;
+  variacion_precio: number | null;
+  precios: { fecha: string; costo: number; cantidad: number }[];
+  ultima_salida: string | null;
+  dias_sin_salida: number | null;
+  serie: number[];
+  clase_abc: "A" | "B" | "C" | null;
+}
+
+export interface CategoriaAnalisis {
+  nombre: string;
+  valor: number;
+  valor_inicio: number;
+  consumo: number;
+  consumo_u: number;
+  compras: number;
+  productos: number;
+  criticos: number;
+  serie: number[];
+}
+
+export interface SolicitudesAnalisis {
+  total: number;
+  por_estado: Partial<Record<EstadoSolicitud, number>>;
+  abiertas: number;
+  estimado: number;
+  recibidas: number;
+  real_recibido: number;
+  comparables: number;
+  estimado_comparable: number;
+  real_comparable: number;
+  desvio: number | null;
+  ciclo_promedio: number | null;
+  ciclo_mediana: number | null;
+  a_tiempo: number | null;
+  con_limite: number;
+  vencidas: number;
+  por_proveedor: { proveedor: string; solicitudes: number; recibidas: number; estimado: number; real: number; ciclo_promedio: number | null }[];
+  por_categoria: { categoria: string; solicitudes: number }[];
+  serie: { fecha: string; solicitudes: number }[];
+}
+
+export interface AnalisisInsumos {
+  rango: {
+    desde: string;
+    hasta: string;
+    dias: number;
+    granularidad: "dia" | "semana" | "mes";
+    previo_desde: string;
+    previo_hasta: string;
+    hoy: string;
+    primer_dato: string | null;
+  };
+  kpis: KpisAnalisis;
+  previo: PeriodoAnalisis;
+  serie: PuntoAnalisis[];
+  puente: { id: string; label: string; valor: number; tipo: "total" | "suma" | "resta" }[];
+  categorias: CategoriaAnalisis[];
+  almacenes: { id: string; nombre: string; valor: number; consumo: number; compras: number; productos: number }[];
+  productos: ProductoAnalisis[];
+  abc: { clases: Record<"A" | "B" | "C", { productos: number; consumo: number }>; curva: { x: number; y: number; codigo: string | null }[]; total: number };
+  cobertura: { desde: number; hasta: number | null; productos: number; valor: number }[];
+  sin_consumo_con_stock: { productos: number; valor: number };
+  personas: { usuario: string; salidas: number; unidades: number; valor: number; productos: number }[];
+  dias_semana: { salidas: number; unidades: number; valor: number }[];
+  solicitudes: SolicitudesAnalisis;
+  calidad: {
+    ajustes_sin_direccion: number;
+    salidas_sin_stock: number;
+    productos_con_faltante_inicial: number;
+    valor_stock_hoy?: number;
+    diferencia_stock_hoy?: number;
+  };
+  filtros: { almacen: string | null; categoria: string | null };
+  opciones: { almacenes: { id: string; nombre: string }[]; categorias: string[] };
+}

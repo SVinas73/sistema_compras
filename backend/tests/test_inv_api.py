@@ -1,4 +1,6 @@
 """Stock, Insumos, permisos por usuario y auditoría (API completa sobre SQLite)."""
+from datetime import date, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -277,3 +279,35 @@ def test_auditoria_global(usuarios):
     assert all(f["fecha"] and f["usuario"] for f in filas)
     solo = admin.get("/api/auditoria", params={"modulo": "insumos"}).json()["filas"]
     assert solo and all(f["modulo"] == "insumos" for f in solo)
+
+
+def test_analisis_de_insumos(usuarios):
+    """La pestaña Análisis: todo el stock del período, con FIFO, y el puente que cierra."""
+    assert _login("compra@t.uy").get("/api/insumos/analisis").status_code == 403
+    ins = _login("insumos@t.uy")
+    assert ins.get("/api/insumos/analisis", params={"desde": "2026-12-10", "hasta": "2026-12-01"}).status_code == 422
+    assert ins.get("/api/insumos/analisis", params={"desde": "1990-01-01", "hasta": "2026-12-01"}).status_code == 422
+    assert ins.get("/api/insumos/analisis", params={"categoria": "x" * 65}).status_code == 422
+    # Un intento de inyección en un filtro es solo un texto que no coincide con nada
+    r = ins.get("/api/insumos/analisis", params={"categoria": "' OR 1=1 --"})
+    assert r.status_code == 200 and r.json()["kpis"]["productos"] == 0
+
+    desde = (date.today() - timedelta(days=400)).isoformat()
+    r = ins.get("/api/insumos/analisis", params={"desde": desde})
+    assert r.status_code == 200, r.text
+    a = r.json()
+    for clave in ("rango", "kpis", "previo", "serie", "puente", "categorias", "almacenes", "productos", "abc",
+                  "cobertura", "personas", "solicitudes", "calidad", "opciones"):
+        assert clave in a
+    assert a["rango"]["granularidad"] == "mes"
+    pasos = {p["id"]: p["valor"] for p in a["puente"]}
+    assert pasos["inicio"] + pasos["compras"] + pasos["altas"] + pasos["ajustes"] + pasos["consumo"] \
+        + pasos["bajas"] == pytest.approx(pasos["fin"], abs=1e-6)
+    assert a["kpis"]["consumo"] > 0 and a["kpis"]["compras"] > 0
+    # Con datos que nacieron en este sistema, lo reconstruido coincide con la pantalla de Stock
+    assert a["calidad"]["diferencia_stock_hoy"] == pytest.approx(0, abs=0.01)
+    assert a["solicitudes"]["total"] >= 1
+    assert any(c["nombre"] == "Oficina" for c in a["categorias"])
+
+    solo = ins.get("/api/insumos/analisis", params={"desde": desde, "categoria": "Oficina"}).json()
+    assert solo["productos"] and all(f["categoria"] == "Oficina" for f in solo["productos"])
