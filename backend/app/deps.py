@@ -28,4 +28,10 @@ solo_admin = requiere("admin")
 
 
 def auditar(db: Session, usuario: Usuario | None, accion: str, **detalle):
+    """Registro de la auditoría general (con fecha, hora, usuario e IP). No hace commit."""
+    from .auditoria import info_request, marcar_auditado
+    ip = info_request().get("ip")
+    if ip and "ip" not in detalle:
+        detalle["ip"] = ip
     db.add(Evento(usuario_id=usuario.id if usuario else None, accion=accion, detalle=detalle))
+    marcar_auditado()

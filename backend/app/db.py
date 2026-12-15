@@ -42,7 +42,7 @@ _COLUMNAS_NUEVAS = {"corridas": {"log": "TEXT", "actualizada": "TIMESTAMP WITH T
 
 
 def crear_tablas():
-    from . import models  # noqa: F401  (registra los modelos)
+    from . import models, models_inv  # noqa: F401  (registra los modelos)
     Base.metadata.create_all(engine)
     insp = inspect(engine)
     with engine.begin() as con:
@@ -53,3 +53,22 @@ def crear_tablas():
                     if engine.dialect.name == "sqlite":
                         tipo = "DATETIME" if "TIMESTAMP" in tipo else tipo
                     con.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {col} {tipo}"))
+    if engine.dialect.name == "postgresql":
+        _cerrar_api_publica()
+
+
+def _cerrar_api_publica():
+    """Supabase expone las tablas de `public` por su API REST con la clave pública.
+    Con RLS activado y sin políticas, esa API no puede leer ni escribir nada; el
+    backend se conecta como dueño de las tablas y no se ve afectado."""
+    tablas = sorted(Base.metadata.tables)
+    try:
+        with engine.begin() as con:
+            activas = {r[0] for r in con.execute(text(
+                "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity"))}
+            for t in tablas:
+                if t not in activas:
+                    con.execute(text(f'ALTER TABLE public."{t}" ENABLE ROW LEVEL SECURITY'))
+    except Exception as e:  # sin permisos de dueño: no impide arrancar
+        print(f"[db] no se pudo activar RLS: {e}")
