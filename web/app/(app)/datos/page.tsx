@@ -343,7 +343,7 @@ export default function DatosPagina() {
 
   return (
     <Pagina>
-      <Encabezado titulo="Datos" sub="Subí las planillas, revisá qué está activo y procesá. Cada corrida guarda los archivos que usó." />
+      <Encabezado titulo="Datos" />
       <div className="grid grid-cols-1 gap-4 px-8 xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="space-y-4">
           <AnimatePresence initial={false}>

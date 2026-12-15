@@ -409,7 +409,6 @@ export default function HistorialPagina() {
     <Pagina>
       <Encabezado
         titulo="Órdenes anteriores"
-        sub="Cada vez que se procesa se genera una orden nueva y pasa a ser la vigente. Las anteriores quedan acá, con lo que se aprobó en cada una."
       />
       {isLoading ? (
         <div className="space-y-4 px-8">

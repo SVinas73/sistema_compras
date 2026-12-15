@@ -346,6 +346,17 @@ export interface SolicitudesAnalisis {
   serie: { fecha: string; solicitudes: number }[];
 }
 
+/** Un punto del resumen del período (lo elige el servidor según los datos). */
+export interface PuntoResumen {
+  id: string;
+  rotulo: string;
+  valor: number | null;
+  formato: "usd" | "num" | "pct" | null;
+  texto: string | null;
+  pie: string;
+  tono: "neutro" | "sube" | "baja";
+}
+
 export interface AnalisisInsumos {
   rango: {
     desde: string;
@@ -378,5 +389,6 @@ export interface AnalisisInsumos {
     diferencia_stock_hoy?: number;
   };
   filtros: { almacen: string | null; categoria: string | null };
+  resumen: PuntoResumen[];
   opciones: { almacenes: { id: string; nombre: string }[]; categorias: string[] };
 }

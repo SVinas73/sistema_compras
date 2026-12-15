@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Eye, EyeOff, Lock, Mail, Moon, Sun } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { useMovimientoReducido } from "@/lib/hooks";
+import { cerrarGruposMenu } from "@/lib/menu";
 import { cambiarTema, useTema } from "@/lib/tema";
 import { Boton } from "@/components/ui/button";
 import { Campo, Etiqueta } from "@/components/ui/campo";
@@ -29,6 +30,7 @@ function Formulario() {
     setCargando(true);
     try {
       await api("/auth/login", { method: "POST", json: { email, password } });
+      cerrarGruposMenu();
       await qc.invalidateQueries({ queryKey: ["yo"] });
       const volver = params.get("volver");
       router.replace(volver && volver.startsWith("/") && !volver.startsWith("//") ? volver : "/");

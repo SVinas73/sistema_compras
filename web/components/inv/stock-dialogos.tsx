@@ -568,7 +568,6 @@ const CAMPOS: Record<string, string> = {
   codigo: "Código",
   descripcion: "Descripción",
   categoria: "Categoría",
-  precio: "Precio",
   stock: "Stock",
   stock_minimo: "Stock mínimo",
   costo: "Costo",

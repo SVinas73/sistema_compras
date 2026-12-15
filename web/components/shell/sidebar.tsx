@@ -29,12 +29,14 @@ import {
   ScrollText,
   ShoppingCart,
   ChevronDown,
+  ShieldCheck,
 } from "lucide-react";
 import { api, type Archivos, type CorridaResumen, type Tablero } from "@/lib/api";
 import { useAccesos, useYo, type Accesos } from "@/lib/hooks";
 import { cambiarTema, useTema } from "@/lib/tema";
 import { mesLargo } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { PREFIJO_GRUPO } from "@/lib/menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Logo, MarcaLogo } from "./logo";
 import { CambiarPassword } from "./cambiar-password";
@@ -245,67 +247,110 @@ function EnlaceNav({ it, activo, colapsado, badge, punto }: { it: ItemNav; activ
   );
 }
 
-function TituloSeccion({ children, colapsado }: { children: React.ReactNode; colapsado: boolean }) {
-  if (colapsado) return <div className="mx-2 my-2.5 h-px bg-border" aria-hidden />;
-  return <div className="px-2.5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-3">{children}</div>;
+function useGrupoAbierto(id: string) {
+  const clave = PREFIJO_GRUPO + id;
+  const [abierto, setAbierto] = useState(false);
+  useEffect(() => {
+    try {
+      setAbierto(sessionStorage.getItem(clave) === "1");
+    } catch {
+      /* sin almacenamiento: cerrado */
+    }
+  }, [clave]);
+  const alternar = () =>
+    setAbierto((v) => {
+      try {
+        sessionStorage.setItem(clave, v ? "0" : "1");
+      } catch {
+        /* sin almacenamiento: sólo en memoria */
+      }
+      return !v;
+    });
+  return [abierto, alternar] as const;
+}
+
+function GrupoNav({
+  id,
+  titulo,
+  icono: Icono,
+  colapsado,
+  dentro,
+  children,
+}: {
+  id: string;
+  titulo: string;
+  icono: React.ComponentType<{ className?: string }>;
+  colapsado: boolean;
+  dentro: boolean;
+  children: React.ReactNode;
+}) {
+  const [abierto, alternar] = useGrupoAbierto(id);
+  const visible = abierto || colapsado;
+  const idLista = `menu-grupo-${id}`;
+
+  return (
+    <div>
+      {!colapsado && (
+        <button
+          onClick={alternar}
+          aria-expanded={visible}
+          aria-controls={idLista}
+          title={titulo}
+          className={cn(
+            "group relative flex h-8 w-full items-center gap-2.5 rounded-lg pl-2.5 pr-1.5 text-[13px] font-medium transition-colors",
+            dentro ? "text-ink" : "text-ink-2 hover:bg-surface-3/70 hover:text-ink",
+            dentro && !abierto && "border border-border bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.05)]",
+            dentro && abierto && "hover:bg-surface-3/70",
+          )}
+        >
+          <Icono className={cn("size-4 shrink-0", dentro ? "text-accent-strong" : "text-ink-3 group-hover:text-ink-2")} />
+          <span className="flex-1 whitespace-nowrap text-left">{titulo}</span>
+          <ChevronDown className={cn("size-3.5 shrink-0 text-ink-3 transition-transform duration-200", !visible && "-rotate-90")} />
+        </button>
+      )}
+      <motion.div
+        id={idLista}
+        initial={false}
+        animate={{ height: visible ? "auto" : 0, opacity: visible ? 1 : 0 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="overflow-hidden"
+        inert={!visible}
+      >
+        <div className={cn("space-y-0.5", !colapsado && "ml-[17px] mt-0.5 border-l border-border pl-2")}>{children}</div>
+      </motion.div>
+    </div>
+  );
 }
 
 function GrupoCompras({ colapsado, path }: { colapsado: boolean; path: string }) {
   const { data: archivos } = useQuery({ queryKey: ["archivos"], queryFn: () => api<Archivos>("/archivos"), staleTime: 60_000 });
   const { data: t } = useQuery({ queryKey: ["tablero"], queryFn: () => api<Tablero>("/tablero") });
-  const [abierto, setAbierto] = useState(true);
-  useEffect(() => {
-    setAbierto(localStorage.getItem("sc-nav-compras") !== "0");
-  }, []);
-  const dentro = esRutaCompras(path);
-  const visible = abierto || dentro || colapsado;
-  const alternar = () =>
-    setAbierto((v) => {
-      localStorage.setItem("sc-nav-compras", v ? "0" : "1");
-      return !v;
-    });
   const pendientes = t?.decisiones?.pendiente;
 
   return (
-    <div>
-      {colapsado ? (
-        <div className="mx-2 mb-2 h-px bg-border" aria-hidden />
-      ) : (
-        <button
-          onClick={alternar}
-          aria-expanded={visible}
-          disabled={dentro}
-          title="Compra de Repuestos"
-          className={cn(
-            "group flex h-8 w-full items-center gap-2.5 rounded-lg pl-2.5 pr-1.5 text-[13px] font-medium transition-colors hover:bg-surface-3/70 disabled:cursor-default disabled:hover:bg-transparent",
-            dentro ? "text-ink" : "text-ink-2 hover:text-ink",
-          )}
-        >
-          <ShoppingCart className={cn("size-4 shrink-0", dentro ? "text-accent-strong" : "text-ink-3 group-hover:text-ink-2")} />
-          <span className="flex-1 whitespace-nowrap text-left">Compra de Repuestos</span>
-          {!dentro && <ChevronDown className={cn("size-3.5 shrink-0 text-ink-3 transition-transform", !visible && "-rotate-90")} />}
-        </button>
-      )}
-      <motion.div
-        initial={false}
-        animate={{ height: visible ? "auto" : 0, opacity: visible ? 1 : 0 }}
-        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="overflow-hidden"
-      >
-        <div className={cn("space-y-0.5", !colapsado && "ml-[17px] mt-0.5 border-l border-border pl-2")}>
-          {NAV.map((it) => (
-            <EnlaceNav
-              key={it.href}
-              it={it}
-              colapsado={colapsado}
-              activo={it.href === "/" ? path === "/" || path.startsWith("/familias") : path.startsWith(it.href)}
-              badge={it.href === "/orden" && pendientes ? pendientes : null}
-              punto={it.href === "/datos" && !!archivos?.cambios_sin_procesar}
-            />
-          ))}
-        </div>
-      </motion.div>
-    </div>
+    <GrupoNav id="compras" titulo="Compra de Repuestos" icono={ShoppingCart} colapsado={colapsado} dentro={esRutaCompras(path)}>
+      {NAV.map((it) => (
+        <EnlaceNav
+          key={it.href}
+          it={it}
+          colapsado={colapsado}
+          activo={it.href === "/" ? path === "/" || path.startsWith("/familias") : path.startsWith(it.href)}
+          badge={it.href === "/orden" && pendientes ? pendientes : null}
+          punto={it.href === "/datos" && !!archivos?.cambios_sin_procesar}
+        />
+      ))}
+    </GrupoNav>
+  );
+}
+
+function GrupoAdministracion({ colapsado, path }: { colapsado: boolean; path: string }) {
+  const items = [NAV_AUDITORIA, NAV_USUARIOS];
+  return (
+    <GrupoNav id="admin" titulo="Administración" icono={ShieldCheck} colapsado={colapsado} dentro={items.some((it) => path.startsWith(it.href))}>
+      {items.map((it) => (
+        <EnlaceNav key={it.href} it={it} colapsado={colapsado} activo={path.startsWith(it.href)} />
+      ))}
+    </GrupoNav>
   );
 }
 
@@ -374,10 +419,8 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
         )}
         {acc.admin && (
           <>
-            <TituloSeccion colapsado={colapsado}>Administración</TituloSeccion>
-            {[NAV_AUDITORIA, NAV_USUARIOS].map((it) => (
-              <EnlaceNav key={it.href} it={it} colapsado={colapsado} activo={path.startsWith(it.href)} />
-            ))}
+            <div className={cn("my-2.5 h-px bg-border", colapsado ? "mx-2" : "mx-2.5")} aria-hidden />
+            <GrupoAdministracion colapsado={colapsado} path={path} />
           </>
         )}
       </nav>

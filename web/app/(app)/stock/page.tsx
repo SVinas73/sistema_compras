@@ -177,7 +177,6 @@ export default function StockPagina() {
     <Pagina>
       <Encabezado
         titulo="Stock"
-        sub="Productos, almacenes y movimientos. Todos los importes en dólares."
         acciones={
           <>
             {puede("stock.almacenes") && (

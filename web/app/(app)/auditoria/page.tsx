@@ -61,6 +61,7 @@ const ACCION: Record<string, string> = {
   CAMBIO_MASIVO_STOCK_MINIMO: "Cambió el stock mínimo (masivo)",
   EXPORTAR_CSV: "Exportó el stock",
   DESCARGAR_PDF: "Descargó el PDF",
+  DESCARGAR_REPORTE_ANALISIS: "Descargó el reporte de análisis de insumos",
   MARCAR_INSUMOS: "Marcó como almacén de insumos",
   DESMARCAR_INSUMOS: "Desmarcó el almacén de insumos",
   CONFIGURAR: "Configuró avisos",
@@ -71,6 +72,7 @@ const TABLA: Record<string, string> = {
   movimientos: "movimiento",
   almacenes: "almacén",
   solicitudes_insumos: "solicitud",
+  insumos: "insumos",
   insumos_routing: "aviso por categoría",
   notificaciones: "notificación",
   lotes: "lote",
@@ -219,7 +221,6 @@ export default function AuditoriaPagina() {
     <Pagina>
       <Encabezado
         titulo="Auditoría"
-        sub="Todo lo que pasa en el sistema: quién, qué, cuándo y desde dónde."
         acciones={
           <>
             <span className="flex items-center gap-2 text-[12.5px] text-ink-2" aria-live="polite">

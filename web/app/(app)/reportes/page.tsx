@@ -138,7 +138,7 @@ export default function ReportesPagina() {
 
   return (
     <Pagina>
-      <Encabezado titulo="Reportes" sub="Elegí qué querés ver y entre qué fechas. Sale en PDF, Excel o CSV." />
+      <Encabezado titulo="Reportes" />
       <div className="space-y-4 px-8">
         {/* qué reporte */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

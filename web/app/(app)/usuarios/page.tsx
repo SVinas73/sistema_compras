@@ -176,7 +176,6 @@ export default function UsuariosPagina() {
     <Pagina>
       <Encabezado
         titulo="Usuarios"
-        sub="Quién puede entrar y qué puede hacer. Cada cambio queda registrado."
         acciones={
           <Boton variante="primario" icono={<UserPlus className="size-4" />} onClick={() => setNuevo(true)}>
             Nuevo usuario

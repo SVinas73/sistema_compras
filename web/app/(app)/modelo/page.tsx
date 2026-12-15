@@ -39,7 +39,7 @@ export default function ModeloPagina() {
   if (isLoading || !m)
     return (
       <Pagina>
-        <Encabezado titulo="Precisión del pronóstico" sub="Cargando…" />
+        <Encabezado titulo="Precisión del pronóstico" />
         <div className="grid grid-cols-4 gap-4 px-8">
           {[0, 1, 2, 3].map((i) => (
             <Cargando key={i} alto={126} className="rounded-xl" />
@@ -55,14 +55,7 @@ export default function ModeloPagina() {
 
   return (
     <Pagina>
-      <Encabezado
-        titulo="Precisión del pronóstico"
-        sub={
-          <>
-            Medido con backtest: en cada fecha de corte el modelo sólo ve los datos hasta ese mes y se compara con lo que se vendió después. {m.cortes.length} cortes · ~{num(p.n)} repuestos por corte.
-          </>
-        }
-      />
+      <Encabezado titulo="Precisión del pronóstico" />
       <div className="space-y-4 px-8">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           <Tile i={0} label="Menos error que el promedio simple" valor={`${(mejora * 100).toFixed(1).replace(".", ",")}%`} pie={`WAPE ${pct(p.wape, 1)} contra ${pct(p.wape_baseline, 1)} de usar el promedio de 3 meses`} />
