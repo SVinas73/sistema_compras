@@ -24,9 +24,14 @@ import {
   TriangleAlert,
   Clock,
   History,
+  Boxes,
+  ClipboardCheck,
+  ScrollText,
+  ShoppingCart,
+  ChevronDown,
 } from "lucide-react";
 import { api, type Archivos, type CorridaResumen, type Tablero } from "@/lib/api";
-import { useYo } from "@/lib/hooks";
+import { useAccesos, useYo, type Accesos } from "@/lib/hooks";
 import { cambiarTema, useTema } from "@/lib/tema";
 import { mesLargo } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -45,6 +50,32 @@ export const NAV = [
   { href: "/datos", label: "Datos", icon: Database, atajo: "D" },
   { href: "/asistente", label: "Asistente", icon: MessageSquare, atajo: "A" },
 ] as const;
+
+export interface ItemNav {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  atajo: string;
+}
+
+/** Rutas de «Compra de Repuestos» (lo que ya existía). */
+export const RUTAS_COMPRAS = ["/", ...NAV.map((n) => n.href).filter((h) => h !== "/"), "/familias"];
+export const esRutaCompras = (path: string) => path === "/" || RUTAS_COMPRAS.some((h) => h !== "/" && path.startsWith(h));
+
+export const NAV_STOCK: ItemNav = { href: "/stock", label: "Stock", icon: Boxes, atajo: "S" };
+export const NAV_INSUMOS: ItemNav = { href: "/insumos", label: "Insumos", icon: ClipboardCheck, atajo: "I" };
+export const NAV_AUDITORIA: ItemNav = { href: "/auditoria", label: "Auditoría", icon: ScrollText, atajo: "L" };
+export const NAV_USUARIOS: ItemNav = { href: "/usuarios", label: "Usuarios", icon: Users, atajo: "U" };
+
+/** Todo lo que el usuario puede abrir, en el orden del menú (para atajos y la paleta). */
+export function navDe(a: Accesos): ItemNav[] {
+  return [
+    ...(a.ve("compras") ? (NAV as readonly ItemNav[]) : []),
+    ...(a.ve("stock") ? [NAV_STOCK] : []),
+    ...(a.ve("insumos") ? [NAV_INSUMOS] : []),
+    ...(a.admin ? [NAV_AUDITORIA, NAV_USUARIOS] : []),
+  ];
+}
 
 function MenuUsuario({ colapsado }: { colapsado: boolean }) {
   const { data: yo } = useYo();
@@ -184,12 +215,101 @@ function EstadoDatos({ colapsado }: { colapsado: boolean }) {
   );
 }
 
-export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
-  const path = usePathname();
-  const { data: yo } = useYo();
-  const [colapsado, setColapsado] = useState(false);
+function EnlaceNav({ it, activo, colapsado, badge, punto }: { it: ItemNav; activo: boolean; colapsado: boolean; badge?: number | null; punto?: boolean }) {
+  const I = it.icon;
+  return (
+    <Link
+      href={it.href}
+      title={colapsado ? it.label : undefined}
+      aria-current={activo ? "page" : undefined}
+      className={cn(
+        "group relative flex h-8 items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors",
+        colapsado ? "justify-center" : "px-2.5",
+        activo ? "text-ink" : "text-ink-2 hover:bg-surface-3/70 hover:text-ink",
+      )}
+    >
+      {activo && (
+        <motion.span
+          layoutId="nav-activo"
+          className="absolute inset-0 rounded-lg border border-border bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.05)]"
+          transition={{ type: "spring", stiffness: 500, damping: 40 }}
+        />
+      )}
+      <I className={cn("relative size-4 shrink-0", activo ? "text-accent-strong" : "text-ink-3 group-hover:text-ink-2")} />
+      {!colapsado && <span className="relative flex-1 truncate">{it.label}</span>}
+      {!colapsado && badge != null && (
+        <span className="tnum relative rounded-md bg-surface-3 px-1.5 text-[11px] font-medium text-ink-2">{badge}</span>
+      )}
+      {punto && <span className={cn("relative size-1.5 rounded-full bg-accent", colapsado && "absolute right-2 top-2")} title="Hay datos nuevos sin procesar" />}
+    </Link>
+  );
+}
+
+function TituloSeccion({ children, colapsado }: { children: React.ReactNode; colapsado: boolean }) {
+  if (colapsado) return <div className="mx-2 my-2.5 h-px bg-border" aria-hidden />;
+  return <div className="px-2.5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.07em] text-ink-3">{children}</div>;
+}
+
+function GrupoCompras({ colapsado, path }: { colapsado: boolean; path: string }) {
   const { data: archivos } = useQuery({ queryKey: ["archivos"], queryFn: () => api<Archivos>("/archivos"), staleTime: 60_000 });
   const { data: t } = useQuery({ queryKey: ["tablero"], queryFn: () => api<Tablero>("/tablero") });
+  const [abierto, setAbierto] = useState(true);
+  useEffect(() => {
+    setAbierto(localStorage.getItem("sc-nav-compras") !== "0");
+  }, []);
+  const dentro = esRutaCompras(path);
+  const visible = abierto || dentro || colapsado;
+  const alternar = () =>
+    setAbierto((v) => {
+      localStorage.setItem("sc-nav-compras", v ? "0" : "1");
+      return !v;
+    });
+  const pendientes = t?.decisiones?.pendiente;
+
+  return (
+    <div>
+      {colapsado ? (
+        <div className="mx-2 mb-2 h-px bg-border" aria-hidden />
+      ) : (
+        <button
+          onClick={alternar}
+          aria-expanded={visible}
+          disabled={dentro}
+          title="Compra de Repuestos"
+          className="group flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-[12.5px] font-semibold tracking-[-0.005em] text-ink transition-colors hover:bg-surface-3/70 disabled:cursor-default disabled:hover:bg-transparent"
+        >
+          <ShoppingCart className="size-4 shrink-0 text-accent-strong" />
+          <span className="flex-1 whitespace-nowrap text-left">Compra de Repuestos</span>
+          {!dentro && <ChevronDown className={cn("size-3.5 shrink-0 text-ink-3 transition-transform", !visible && "-rotate-90")} />}
+        </button>
+      )}
+      <motion.div
+        initial={false}
+        animate={{ height: visible ? "auto" : 0, opacity: visible ? 1 : 0 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        className="overflow-hidden"
+      >
+        <div className={cn("space-y-0.5", !colapsado && "ml-[17px] mt-0.5 border-l border-border pl-2")}>
+          {NAV.map((it) => (
+            <EnlaceNav
+              key={it.href}
+              it={it}
+              colapsado={colapsado}
+              activo={it.href === "/" ? path === "/" || path.startsWith("/familias") : path.startsWith(it.href)}
+              badge={it.href === "/orden" && pendientes ? pendientes : null}
+              punto={it.href === "/datos" && !!archivos?.cambios_sin_procesar}
+            />
+          ))}
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
+  const path = usePathname();
+  const acc = useAccesos();
+  const [colapsado, setColapsado] = useState(false);
 
   useEffect(() => {
     setColapsado(localStorage.getItem("sc-nav") === "1");
@@ -201,8 +321,7 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
     });
   };
 
-  const items = [...NAV, ...(yo?.rol === "admin" ? [{ href: "/usuarios", label: "Usuarios", icon: Users, atajo: "U" } as const] : [])];
-  const pendientes = t?.decisiones?.pendiente;
+  const inv = [...(acc.ve("stock") ? [NAV_STOCK] : []), ...(acc.ve("insumos") ? [NAV_INSUMOS] : [])];
 
   return (
     <aside
@@ -232,7 +351,7 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
           <Search className="size-4" />
           {!colapsado && (
             <>
-              <span className="flex-1 text-left">Buscar…</span>
+              <span className="flex-1 text-left">{acc.ve("compras") ? "Buscar…" : "Ir a…"}</span>
               <Kbd>⌘K</Kbd>
             </>
           )}
@@ -241,42 +360,27 @@ export function Sidebar({ onBuscar }: { onBuscar: () => void }) {
       </div>
 
       <nav className={cn("mt-4 flex-1 space-y-0.5 overflow-y-auto", colapsado ? "px-2" : "px-3")} aria-label="Principal">
-        {items.map((it) => {
-          const activo = it.href === "/" ? path === "/" : path.startsWith(it.href);
-          const I = it.icon;
-          const badge = it.href === "/orden" && pendientes ? pendientes : null;
-          const punto = it.href === "/datos" && archivos?.cambios_sin_procesar;
-          return (
-            <Link
-              key={it.href}
-              href={it.href}
-              title={colapsado ? it.label : undefined}
-              className={cn(
-                "group relative flex h-8 items-center gap-2.5 rounded-lg text-[13px] font-medium transition-colors",
-                colapsado ? "justify-center" : "px-2.5",
-                activo ? "text-ink" : "text-ink-2 hover:bg-surface-3/70 hover:text-ink",
-              )}
-            >
-              {activo && (
-                <motion.span
-                  layoutId="nav-activo"
-                  className="absolute inset-0 rounded-lg border border-border bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.05)]"
-                  transition={{ type: "spring", stiffness: 500, damping: 40 }}
-                />
-              )}
-              <I className={cn("relative size-4 shrink-0", activo ? "text-accent-strong" : "text-ink-3 group-hover:text-ink-2")} />
-              {!colapsado && <span className="relative flex-1 truncate">{it.label}</span>}
-              {!colapsado && badge != null && (
-                <span className="tnum relative rounded-md bg-surface-3 px-1.5 text-[11px] font-medium text-ink-2">{badge}</span>
-              )}
-              {punto && <span className={cn("relative size-1.5 rounded-full bg-accent", colapsado && "absolute right-2 top-2")} title="Hay datos nuevos sin procesar" />}
-            </Link>
-          );
-        })}
+        {acc.ve("compras") && <GrupoCompras colapsado={colapsado} path={path} />}
+        {inv.length > 0 && (
+          <>
+            {acc.ve("compras") && <div className={cn("my-2.5 h-px bg-border", colapsado ? "mx-2" : "mx-2.5")} aria-hidden />}
+            {inv.map((it) => (
+              <EnlaceNav key={it.href} it={it} colapsado={colapsado} activo={path.startsWith(it.href)} />
+            ))}
+          </>
+        )}
+        {acc.admin && (
+          <>
+            <TituloSeccion colapsado={colapsado}>Administración</TituloSeccion>
+            {[NAV_AUDITORIA, NAV_USUARIOS].map((it) => (
+              <EnlaceNav key={it.href} it={it} colapsado={colapsado} activo={path.startsWith(it.href)} />
+            ))}
+          </>
+        )}
       </nav>
 
       <div className={cn("space-y-2 p-3", colapsado && "p-2")}>
-        <EstadoDatos colapsado={colapsado} />
+        {acc.ve("compras") && <EstadoDatos colapsado={colapsado} />}
         {colapsado && (
           <button onClick={alternar} className="flex w-full justify-center rounded-md p-2 text-ink-3 hover:bg-surface-3 hover:text-ink" aria-label="Expandir menú">
             <PanelLeftOpen className="size-4" />

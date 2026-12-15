@@ -1,9 +1,9 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ShieldCheck, UserPlus, Users, Eye, ShoppingCart } from "lucide-react";
-import { api, ApiError, type Rol, type Usuario } from "@/lib/api";
+import { ShieldCheck, UserPlus, Users, Eye, ShoppingCart, SlidersHorizontal, Check } from "lucide-react";
+import { api, ApiError, type Modulo, type Rol, type Usuario } from "@/lib/api";
 import { useYo } from "@/lib/hooks";
 import { haceCuanto } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -15,11 +15,115 @@ import { Dialogo } from "@/components/ui/dialogo";
 import { Segmentado } from "@/components/ui/segmentado";
 import { Pill } from "@/components/ui/badges";
 import { Vacio } from "@/components/ui/vacio";
+import { Interruptor } from "@/components/ui/selector";
+
+interface Catalogo {
+  modulos: { clave: Modulo; nombre: string }[];
+  permisos: { clave: string; modulo: Modulo; nombre: string }[];
+}
+const MOD_CORTO: Record<Modulo, string> = { compras: "Repuestos", stock: "Stock", insumos: "Insumos" };
+
+/** Módulos y permisos de una persona (los administradores tienen todo). */
+function DialogoAccesos({ u, catalogo, onCerrar }: { u: Usuario | null; catalogo?: Catalogo; onCerrar: () => void }) {
+  const qc = useQueryClient();
+  const [mods, setMods] = useState<Modulo[]>([]);
+  const [perms, setPerms] = useState<string[]>([]);
+  useEffect(() => {
+    if (u) {
+      setMods(u.modulos ?? ["compras"]);
+      setPerms(u.permisos ?? []);
+    }
+  }, [u]);
+  const guardar = useMutation({
+    mutationFn: () => api(`/usuarios/${u!.id}/accesos`, { method: "PUT", json: { modulos: mods, permisos: perms } }),
+    onSuccess: () => {
+      toast.success("Accesos guardados", { description: u?.email });
+      qc.invalidateQueries({ queryKey: ["usuarios"] });
+      qc.invalidateQueries({ queryKey: ["yo"] });
+      onCerrar();
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo guardar"),
+  });
+  const alternarMod = (m: Modulo, v: boolean) => {
+    setMods((xs) => (v ? [...new Set([...xs, m])] : xs.filter((x) => x !== m)));
+    if (v) {
+      // Al habilitar un módulo se dan todas sus acciones; después se pueden quitar.
+      const delMod = (catalogo?.permisos ?? []).filter((p) => p.modulo === m).map((p) => p.clave);
+      setPerms((xs) => [...new Set([...xs, ...delMod])]);
+    }
+  };
+  const esAdmin = u?.rol === "admin";
+  return (
+    <Dialogo
+      abierto={!!u}
+      onCerrar={onCerrar}
+      ancho={560}
+      titulo={`Accesos de ${u?.nombre ?? ""}`}
+      descripcion={esAdmin ? "Es administrador: ve todos los módulos y puede hacer todo." : "Qué módulos ve en el menú y qué puede hacer en cada uno. El cambio queda en la auditoría."}
+      pie={
+        esAdmin ? (
+          <Boton variante="primario" onClick={onCerrar}>
+            Listo
+          </Boton>
+        ) : (
+          <>
+            <Boton variante="fantasma" onClick={onCerrar}>
+              Cancelar
+            </Boton>
+            <Boton variante="primario" icono={<Check className="size-4" />} cargando={guardar.isPending} onClick={() => guardar.mutate()}>
+              Guardar accesos
+            </Boton>
+          </>
+        )
+      }
+    >
+      <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+        {(catalogo?.modulos ?? []).map((m) => {
+          const activo = esAdmin || mods.includes(m.clave);
+          const permisos = (catalogo?.permisos ?? []).filter((p) => p.modulo === m.clave);
+          return (
+            <div key={m.clave} className={cn("rounded-xl border p-3.5 transition-colors", activo ? "border-border bg-surface" : "border-border bg-surface-2")}>
+              <label className="flex items-center justify-between gap-3">
+                <span>
+                  <span className="block text-[13px] font-semibold">{m.nombre}</span>
+                  <span className="block text-[12px] text-ink-3">{activo ? "Lo ve en el menú" : "No lo ve"}</span>
+                </span>
+                <Interruptor activo={activo} disabled={esAdmin} onChange={(v) => alternarMod(m.clave, v)} etiqueta={`Ver ${m.nombre}`} />
+              </label>
+              {m.clave === "compras" && activo && !esAdmin && (
+                <p className="mt-2 text-[12px] text-ink-3">En Compra de Repuestos lo que puede hacer depende del rol (comprador o sólo lectura).</p>
+              )}
+              {permisos.length > 0 && activo && (
+                <div className="mt-3 grid gap-1.5 border-t border-border pt-3">
+                  {permisos.map((p) => {
+                    const tiene = esAdmin || perms.includes(p.clave);
+                    return (
+                      <label key={p.clave} className={cn("flex items-center gap-2.5 rounded-md px-1 py-0.5 text-[12.5px]", esAdmin ? "text-ink-3" : "cursor-pointer text-ink-2 hover:text-ink")}>
+                        <input
+                          type="checkbox"
+                          checked={tiene}
+                          disabled={esAdmin}
+                          onChange={(e) => setPerms((xs) => (e.target.checked ? [...xs, p.clave] : xs.filter((x) => x !== p.clave)))}
+                          className="size-3.5 accent-[var(--accent)]"
+                        />
+                        {p.nombre}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </Dialogo>
+  );
+}
 
 const ROLES: { valor: Rol; label: string; desc: string; icon: typeof Eye }[] = [
   { valor: "admin", label: "Administrador", desc: "Todo, incluido gestionar usuarios", icon: ShieldCheck },
-  { valor: "comprador", label: "Comprador", desc: "Carga datos, procesa y decide la orden", icon: ShoppingCart },
-  { valor: "lector", label: "Sólo lectura", desc: "Ve todo, no cambia nada", icon: Eye },
+  { valor: "comprador", label: "Comprador", desc: "En Repuestos: carga datos, procesa y decide la orden", icon: ShoppingCart },
+  { valor: "lector", label: "Sólo lectura", desc: "En Repuestos: ve todo, no cambia nada", icon: Eye },
 ];
 
 export default function UsuariosPagina() {
@@ -29,6 +133,9 @@ export default function UsuariosPagina() {
   const [nuevo, setNuevo] = useState(false);
   const [form, setForm] = useState({ nombre: "", email: "", password: "", rol: "comprador" as Rol });
   const [reset, setReset] = useState<Usuario | null>(null);
+  const [accesos, setAccesos] = useState<Usuario | null>(null);
+  const [modsNuevo, setModsNuevo] = useState<Modulo[]>(["compras"]);
+  const { data: catalogo } = useQuery({ queryKey: ["usuarios", "catalogo"], queryFn: () => api<Catalogo>("/usuarios/accesos/catalogo"), enabled: yo?.rol === "admin", staleTime: 300_000 });
   const [pass, setPass] = useState("");
 
   const editar = useMutation({
@@ -37,11 +144,19 @@ export default function UsuariosPagina() {
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo guardar"),
   });
   const crear = useMutation({
-    mutationFn: () => api("/usuarios", { method: "POST", json: form }),
+    mutationFn: async () => {
+      const u = await api<Usuario>("/usuarios", { method: "POST", json: form });
+      if (form.rol !== "admin") {
+        const permisos = (catalogo?.permisos ?? []).filter((p) => modsNuevo.includes(p.modulo)).map((p) => p.clave);
+        await api(`/usuarios/${u.id}/accesos`, { method: "PUT", json: { modulos: modsNuevo, permisos } });
+      }
+      return u;
+    },
     onSuccess: () => {
       toast.success("Usuario creado", { description: form.email });
       setNuevo(false);
       setForm({ nombre: "", email: "", password: "", rol: "comprador" });
+      setModsNuevo(["compras"]);
       qc.invalidateQueries({ queryKey: ["usuarios"] });
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "No se pudo crear"),
@@ -93,6 +208,7 @@ export default function UsuariosPagina() {
                 <tr className="border-b border-border bg-surface-2 text-left text-[11.5px] text-ink-3">
                   <th className="px-5 py-2.5 font-medium">Persona</th>
                   <th className="px-3 py-2.5 font-medium">Rol</th>
+                  <th className="px-3 py-2.5 font-medium">Módulos</th>
                   <th className="px-3 py-2.5 font-medium">Último acceso</th>
                   <th className="px-3 py-2.5 font-medium">Estado</th>
                   <th className="px-5 py-2.5 text-right font-medium">Acciones</th>
@@ -124,6 +240,23 @@ export default function UsuariosPagina() {
                           opciones={ROLES.map((r) => ({ valor: r.valor, label: r.label }))}
                           className={soyYo ? "pointer-events-none opacity-60" : undefined}
                         />
+                      </td>
+                      <td className="px-3 py-3">
+                        <button
+                          onClick={() => setAccesos(u)}
+                          className="group flex flex-wrap items-center gap-1 rounded-md p-0.5 text-left"
+                          aria-label={`Módulos y permisos de ${u.nombre}`}
+                          title="Módulos y permisos"
+                        >
+                          {u.rol === "admin" ? (
+                            <Pill tono="acento">Todo</Pill>
+                          ) : (u.modulos ?? []).length ? (
+                            (u.modulos ?? []).map((m) => <Pill key={m}>{MOD_CORTO[m]}</Pill>)
+                          ) : (
+                            <Pill tono="peligro">Ninguno</Pill>
+                          )}
+                          <SlidersHorizontal className="ml-0.5 size-3.5 text-ink-3 group-hover:text-ink" />
+                        </button>
                       </td>
                       <td className="px-3 py-3 text-ink-2">{u.ultimo_acceso ? haceCuanto(u.ultimo_acceso) : "Nunca"}</td>
                       <td className="px-3 py-3">{u.activo ? <Pill tono="ok">Activo</Pill> : <Pill>Desactivado</Pill>}</td>
@@ -201,8 +334,35 @@ export default function UsuariosPagina() {
               ))}
             </div>
           </div>
+          {form.rol !== "admin" && (
+            <div>
+              <Etiqueta>Módulos que ve</Etiqueta>
+              <div className="flex flex-wrap gap-2">
+                {(catalogo?.modulos ?? []).map((m) => {
+                  const activo = modsNuevo.includes(m.clave);
+                  return (
+                    <button
+                      key={m.clave}
+                      type="button"
+                      aria-pressed={activo}
+                      onClick={() => setModsNuevo((xs) => (activo ? xs.filter((x) => x !== m.clave) : [...xs, m.clave]))}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] font-medium transition-colors",
+                        activo ? "border-accent bg-accent-wash text-ink" : "border-border text-ink-2 hover:border-border-strong",
+                      )}
+                    >
+                      {activo && <Check className="size-3.5" />}
+                      {m.nombre}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[11.5px] text-ink-3">Con todas sus acciones. Después las podés ajustar desde «Módulos».</p>
+            </div>
+          )}
         </div>
       </Dialogo>
+      <DialogoAccesos u={accesos} catalogo={catalogo} onCerrar={() => setAccesos(null)} />
 
       <Dialogo
         abierto={!!reset}
