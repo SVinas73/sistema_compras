@@ -1,0 +1,133 @@
+name: Vanguard - copiar datos a sistema_compras
+
+# Copia Stock, Insumos y usuarios de Vanguard a sistema_compras.
+# Vanguard se lee en SOLO LECTURA (el script corta si el servidor no lo confirma).
+#
+# - En cada cambio del script: copia de PRUEBA a una base descartable (se borra
+#   al terminar el job) + prueba de punta a punta. Producción no se toca.
+# - A mano (Actions → este flujo → Run workflow):
+#     simulacro-produccion  lee todo y revisa producción, sin escribir nada.
+#     copiar-a-produccion   copia de verdad. Hay que escribir COPIAR A PRODUCCION
+#                           en "confirmar"; si no, no hace nada.
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "Qué hacer"
+        type: choice
+        options: [prueba, simulacro-produccion, copiar-a-produccion]
+        default: prueba
+      confirmar:
+        description: "Para copiar a producción escribí: COPIAR A PRODUCCION"
+        required: false
+        default: ""
+      reemplazar:
+        description: "Si producción ya tiene datos de Stock/Insumos, reemplazarlos"
+        type: boolean
+        default: false
+  push:
+    branches: [claude/epic-maxwell-548oeu]
+    paths:
+      - scripts/vanguard/copiar.py
+      - scripts/vanguard/comprobar_destino.py
+      - backend/app/models_inv.py
+      - .github/workflows/vanguard-copia.yml
+
+permissions:
+  contents: read
+
+# Nunca dos copias a la vez.
+concurrency:
+  group: vanguard-copia
+  cancel-in-progress: false
+
+jobs:
+  prueba:
+    if: github.event_name == 'push' || inputs.modo == 'prueba'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: prueba
+          POSTGRES_PASSWORD: prueba
+          POSTGRES_DB: destino
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U prueba" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SC_DATABASE_URL: postgresql://prueba:prueba@localhost:5432/destino
+      SC_DATA_DIR: /tmp/sc-datos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            backend/requirements.txt
+      - run: pip install -r backend/requirements.txt httpx
+      - name: Simular el destino de hoy (solo las tablas de Compra de Repuestos)
+        working-directory: backend
+        run: |
+          python - <<'EOF'
+          from app import models
+          from app.db import Base, engine
+          Base.metadata.create_all(engine, tables=list(Base.metadata.tables.values()))
+          print(sorted(Base.metadata.tables))
+          EOF
+      - name: Simulacro (no escribe)
+        env:
+          VANGUARD_DB_URL: ${{ secrets.VANGUARD_DB_URL }}
+        run: python scripts/vanguard/copiar.py
+      - name: Copia de prueba (base descartable)
+        env:
+          VANGUARD_DB_URL: ${{ secrets.VANGUARD_DB_URL }}
+        run: python scripts/vanguard/copiar.py --ejecutar
+      - name: Una segunda copia sin pedir reemplazo tiene que cortarse
+        env:
+          VANGUARD_DB_URL: ${{ secrets.VANGUARD_DB_URL }}
+        run: |
+          set +e
+          python scripts/vanguard/copiar.py --ejecutar > salida.json
+          codigo=$?
+          tail -n 3 salida.json
+          test "$codigo" = "3"
+      - name: Prueba de punta a punta sobre la copia
+        run: python scripts/vanguard/comprobar_destino.py
+
+  produccion:
+    if: github.event_name == 'workflow_dispatch' && inputs.modo != 'prueba'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SC_DATA_DIR: /tmp/sc-datos
+    steps:
+      - name: Confirmación
+        if: inputs.modo == 'copiar-a-produccion' && inputs.confirmar != 'COPIAR A PRODUCCION'
+        run: |
+          echo "::error::Para copiar a producción hay que escribir COPIAR A PRODUCCION en 'confirmar'. No se hizo nada."
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Simulacro sobre producción (no escribe)
+        env:
+          VANGUARD_DB_URL: ${{ secrets.VANGUARD_DB_URL }}
+          SC_DATABASE_URL: ${{ secrets.SC_DATABASE_URL }}
+        run: python scripts/vanguard/copiar.py
+      - name: Copiar a producción
+        if: inputs.modo == 'copiar-a-produccion'
+        env:
+          VANGUARD_DB_URL: ${{ secrets.VANGUARD_DB_URL }}
+          SC_DATABASE_URL: ${{ secrets.SC_DATABASE_URL }}
+          REEMPLAZAR: ${{ inputs.reemplazar && '--reemplazar' || '' }}
+        run: python scripts/vanguard/copiar.py --ejecutar $REEMPLAZAR

@@ -9,10 +9,11 @@ vigente (no se guardan). Cada aviso tiene un nivel:
 """
 from datetime import date, datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .. import archivos as arch, compras as CH, resultados as R
+from ..accesos import accesos_de, tiene_permiso
 from ..archivos import ETIQUETAS
 from ..db import get_db
 from ..deps import usuario_actual
@@ -195,8 +196,105 @@ def armar(db: Session, u: Usuario | None = None) -> list[dict]:
     return out
 
 
+SEVERIDAD_NIVEL = {"error": "critico", "warning": "atencion", "info": "info"}
+
+
+def avisos_stock(db: Session) -> list[dict]:
+    from ..models_inv import Producto
+    criticos = (db.query(Producto).filter(Producto.deleted_at.is_(None), Producto.stock <= Producto.stock_minimo)
+                .count())
+    if not criticos:
+        return []
+    return [_aviso("stock-criticos", "atencion", _n(criticos, "producto", "productos") + " en stock crítico",
+                   "Tienen el stock en el mínimo o por debajo: conviene reponer.", "/stock?criticos=1", "Ver en Stock")]
+
+
+def avisos_insumos(db: Session, u: Usuario) -> list[dict]:
+    from ..models_inv import Notificacion, SolicitudInsumo
+    from ..inv import notificaciones as N
+    out = []
+    if tiene_permiso(db, u, "insumos.gestionar"):
+        pend = db.query(SolicitudInsumo).filter(SolicitudInsumo.estado == "pendiente").count()
+        if pend:
+            out.append(_aviso("insumos-pendientes", "atencion",
+                              _n(pend, "solicitud de insumos pendiente", "solicitudes de insumos pendientes") + " de aprobación",
+                              "Esperan que alguien las apruebe o cancele.", "/insumos?tab=pendientes", "Revisar"))
+    for n in N.de_usuario(db, u.email):
+        a = _aviso(f"notif-{n.id}", SEVERIDAD_NIVEL.get(n.severidad, "info"), n.titulo, n.mensaje,
+                   f"/insumos?solicitud={n.entidad_id}" if n.entidad_tipo == "solicitudes_insumos" and n.entidad_id
+                   else "/insumos", "Ver solicitud" if n.entidad_id else "Ver")
+        a.update({"notificacion": n.id, "fecha": n.created_at.isoformat() if n.created_at else None,
+                  "leida": u.email in (n.leida_por or [])})
+        out.append(a)
+    return out
+
+
+def armar_para(db: Session, u: Usuario) -> list[dict]:
+    """Avisos según lo que el usuario puede ver: cada módulo avisa solo a quien lo tiene."""
+    mods = accesos_de(db, u)["modulos"]
+    lista: list[dict] = []
+    if "compras" in mods:
+        lista += [{**a, "modulo": "compras"} for a in armar(db, u)]
+    if "stock" in mods:
+        lista += [{**a, "modulo": "stock"} for a in avisos_stock(db)]
+    if "insumos" in mods:
+        lista += [{**a, "modulo": "insumos"} for a in avisos_insumos(db, u)]
+    lista.sort(key=lambda a: ORDEN_NIVEL[a["nivel"]])
+    return lista
+
+
 @router.get("/avisos")
 def avisos(db: Session = Depends(get_db), u: Usuario = Depends(usuario_actual)):
-    lista = armar(db, u)
+    lista = armar_para(db, u)
     cuenta = {n: sum(1 for a in lista if a["nivel"] == n) for n in ORDEN_NIVEL}
     return {"avisos": lista, "cuenta": cuenta}
+
+
+def _notif_propia(db: Session, nid: str, u: Usuario):
+    from ..models_inv import Notificacion
+    n = db.get(Notificacion, nid)
+    if not n or (n.usuario_email and n.usuario_email != u.email):
+        raise HTTPException(404, "Notificación no encontrada")
+    return n
+
+
+@router.post("/avisos/notificaciones/{nid}/leida")
+def marcar_leida(nid: str, db: Session = Depends(get_db), u: Usuario = Depends(usuario_actual)):
+    from ..auditoria import marcar_auditado
+    n = _notif_propia(db, nid, u)
+    if u.email not in (n.leida_por or []):
+        n.leida_por = [*(n.leida_por or []), u.email]
+        if n.usuario_email:
+            n.leida = True
+    marcar_auditado()          # leer una notificación no es un cambio del sistema
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/avisos/notificaciones/leidas")
+def marcar_todas(db: Session = Depends(get_db), u: Usuario = Depends(usuario_actual)):
+    from ..auditoria import marcar_auditado
+    from ..inv import notificaciones as N
+    if "insumos" in accesos_de(db, u)["modulos"]:
+        for n in N.de_usuario(db, u.email):
+            if u.email not in (n.leida_por or []):
+                n.leida_por = [*(n.leida_por or []), u.email]
+                if n.usuario_email:
+                    n.leida = True
+    marcar_auditado()
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/avisos/notificaciones/{nid}/descartar")
+def descartar(nid: str, db: Session = Depends(get_db), u: Usuario = Depends(usuario_actual)):
+    from ..auditoria import registrar_auditoria
+    from ..models import ahora
+    n = _notif_propia(db, nid, u)
+    if n.usuario_email:
+        n.descartada, n.resuelta_at = True, ahora()
+    elif u.email not in (n.descartada_por or []):
+        n.descartada_por = [*(n.descartada_por or []), u.email]
+    registrar_auditoria(db, u, "notificaciones", "DESCARTAR", n.entidad_codigo, None, {"titulo": n.titulo})
+    db.commit()
+    return {"ok": True}

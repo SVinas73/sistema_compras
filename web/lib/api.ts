@@ -46,6 +46,8 @@ export type Rol = "admin" | "comprador" | "lector";
 export type Urgencia = "critico" | "alto" | "medio" | "bajo";
 export type Estado = "pendiente" | "aprobado" | "descartado";
 
+export type Modulo = "compras" | "stock" | "insumos";
+
 export interface Usuario {
   id: number;
   email: string;
@@ -54,6 +56,8 @@ export interface Usuario {
   activo: boolean;
   ultimo_acceso: string | null;
   creado: string;
+  modulos?: Modulo[];
+  permisos?: string[];
 }
 
 export interface Frescura {
@@ -355,6 +359,11 @@ export interface Aviso {
   titulo: string;
   texto: string;
   accion: { href: string; label: string } | null;
+  /** Módulo que avisa, y si es una notificación guardada (Insumos), su id y si ya se leyó. */
+  modulo?: Modulo;
+  notificacion?: string;
+  fecha?: string | null;
+  leida?: boolean;
 }
 
 export interface Avisos {

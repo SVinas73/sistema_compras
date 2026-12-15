@@ -7,12 +7,15 @@ import os
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .accesos import requiere_modulo
+from .auditoria import middleware_auditoria
 from .db import crear_tablas
-from .routers import archivos, articulos, auth, avisos, corridas, modelo, orden, reportes, tablero, usuarios
+from .routers import (archivos, articulos, auditoria, auth, avisos, corridas, cron, insumos, modelo, orden,
+                      reportes, stock, tablero, usuarios)
 from .settings import RAIZ_REPO
 
 sys.path.insert(0, str(RAIZ_REPO))
@@ -67,6 +70,10 @@ async def _cabeceras(request: Request, call_next):
     return resp
 
 
+# Todo cambio queda registrado (fecha, hora, usuario): ver auditoria.py
+app.middleware("http")(middleware_auditoria)
+
+
 @app.exception_handler(Exception)
 async def _error(request: Request, exc: Exception):
     import traceback
@@ -74,15 +81,24 @@ async def _error(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "Error interno. Revisá el log del servidor."})
 
 
-for r in (auth.router, usuarios.router, archivos.router, corridas.router, tablero.router, orden.router,
-          articulos.router, modelo.router, reportes.router, avisos.router):
+# Comunes a todos los módulos
+for r in (auth.router, usuarios.router, avisos.router, auditoria.router, cron.router):
     app.include_router(r, prefix="/api")
 
+# Compra de Repuestos: solo quien tiene el módulo
+_compras = [Depends(requiere_modulo("compras"))]
+for r in (archivos.router, corridas.router, tablero.router, orden.router, articulos.router, modelo.router,
+          reportes.router):
+    app.include_router(r, prefix="/api", dependencies=_compras)
 try:
     from .routers import asistente
-    app.include_router(asistente.router, prefix="/api")
+    app.include_router(asistente.router, prefix="/api", dependencies=_compras)
 except ImportError:
     pass
+
+# Stock e Insumos (cada endpoint pide su módulo y su permiso)
+app.include_router(stock.router, prefix="/api")
+app.include_router(insumos.router, prefix="/api")
 
 
 @app.get("/api/salud")

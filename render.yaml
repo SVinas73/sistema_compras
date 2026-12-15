@@ -32,6 +32,17 @@ services:
       # Opcional: asistente
       - key: GROQ_API_KEY
         sync: false
+      # Insumos: emails (Resend) y aviso diario de vencimientos
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_REPLY_TO
+        sync: false
+      - key: SC_APP_URL           # dirección pública del sistema (links en los emails)
+        sync: false
+      - key: SC_CRON_SECRET       # el mismo valor que el secreto de GitHub
+        sync: false
       # Fijos
       - key: SC_SECRET_KEY
         generateValue: true

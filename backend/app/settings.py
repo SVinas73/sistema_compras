@@ -37,6 +37,14 @@ class Settings:
         self.github_workflow = os.getenv("SC_GITHUB_WORKFLOW", "procesar.yml").strip()
         self.github_ref = os.getenv("SC_GITHUB_REF", "main").strip()
         self.github_api = os.getenv("SC_GITHUB_API", "https://api.github.com").rstrip("/")
+        # Emails de Insumos (Resend). Sin clave, los emails quedan "pendientes" en la bandeja.
+        self.resend_api_key = os.getenv("RESEND_API_KEY", "").strip()
+        self.email_from = os.getenv("EMAIL_FROM", "").strip()
+        self.email_reply_to = os.getenv("EMAIL_REPLY_TO", "").strip()
+        self.resend_api = os.getenv("SC_RESEND_API", "https://api.resend.com").rstrip("/")
+        # URL pública del sistema (links en los emails) y secreto del aviso diario.
+        self.app_url = os.getenv("SC_APP_URL", "").strip().rstrip("/")
+        self.cron_secret = os.getenv("SC_CRON_SECRET", "").strip()
 
     @property
     def remoto(self) -> bool:

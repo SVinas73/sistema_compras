@@ -22,11 +22,24 @@ def hash_password(pw: str) -> str:
 
 
 def verificar_password(pw: str, guardado: str) -> bool:
+    """scrypt (propio) o bcrypt (usuarios que vienen de Vanguard: se valida el
+    hash tal cual, sin pedirles que cambien la contraseña)."""
+    if guardado.startswith(("$2a$", "$2b$", "$2y$")):
+        return _bcrypt_ok(pw, guardado)
     try:
         _, n, r, p, salt, dk = guardado.split("$")
         calc = hashlib.scrypt(pw.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r),
                               p=int(p), dklen=32)
         return hmac.compare_digest(calc, base64.b64decode(dk))
+    except Exception:
+        return False
+
+
+def _bcrypt_ok(pw: str, guardado: str) -> bool:
+    try:
+        import bcrypt
+        # bcryptjs (Vanguard) usa solo los primeros 72 bytes; bcrypt 5 rechaza más.
+        return bcrypt.checkpw(pw.encode()[:72], guardado.replace("$2y$", "$2b$", 1).encode())
     except Exception:
         return False
 

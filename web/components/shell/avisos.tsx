@@ -4,36 +4,47 @@
 // falta cargar, el límite de la orden…). Los críticos nuevos también salen
 // como notificación una vez por sesión.
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Bell, BellRing, CheckCheck, ChevronRight, CircleX, Info, TriangleAlert, X } from "lucide-react";
-import { api, type Avisos, type Aviso } from "@/lib/api";
+import { api, type Avisos, type Aviso, type Modulo } from "@/lib/api";
+import { useAccesos, useYo } from "@/lib/hooks";
+import { haceCuanto } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
-const CLAVE_VISTOS = "sc-avisos-vistos";
+const MODULO_LABEL: Record<Modulo, string> = { compras: "Repuestos", stock: "Stock", insumos: "Insumos" };
 const ESTILO: Record<Aviso["nivel"], { icono: typeof Info; color: string; fondo: string; nombre: string }> = {
   critico: { icono: CircleX, color: "text-critical", fondo: "bg-critical-wash", nombre: "Críticos" },
   atencion: { icono: TriangleAlert, color: "text-warning", fondo: "bg-warning-wash", nombre: "Para atender" },
   info: { icono: Info, color: "text-ink-3", fondo: "bg-surface-3", nombre: "Para saber" },
 };
 
-// Vistos en localStorage, compartidos entre componentes
+// Vistos en localStorage, POR USUARIO (cada uno tiene su campana), compartidos entre componentes
 const subs = new Set<() => void>();
+let clave = "";
 let cache: string | null = null;
+function usarClave(k: string) {
+  if (k !== clave) {
+    clave = k;
+    cache = null;
+  }
+}
 function leerVistos(): string {
-  if (typeof window === "undefined") return "[]";
-  if (cache === null) cache = localStorage.getItem(CLAVE_VISTOS) ?? "[]";
+  if (typeof window === "undefined" || !clave) return "[]";
+  if (cache === null) cache = localStorage.getItem(clave) ?? "[]";
   return cache;
 }
 function guardarVistos(ids: string[]) {
+  if (!clave) return;
   cache = JSON.stringify(ids.slice(-400));
-  localStorage.setItem(CLAVE_VISTOS, cache);
+  localStorage.setItem(clave, cache);
   subs.forEach((f) => f());
 }
-function useVistos(): Set<string> {
+function useVistos(usuario: number | undefined): Set<string> {
+  usarClave(usuario ? `sc-avisos-vistos-${usuario}` : "");
   const raw = useSyncExternalStore(
     (cb) => {
       subs.add(cb);
@@ -46,18 +57,25 @@ function useVistos(): Set<string> {
 }
 
 export function useAvisos() {
-  return useQuery({ queryKey: ["avisos"], queryFn: () => api<Avisos>("/avisos"), refetchInterval: 60_000, staleTime: 20_000 });
+  return useQuery({ queryKey: ["avisos"], queryFn: () => api<Avisos>("/avisos"), refetchInterval: 30_000, staleTime: 15_000 });
 }
+
+/** Una notificación guardada (Insumos) cuenta como nueva hasta que se lee; el resto, si no es «info». */
+const esNuevo = (a: Aviso, vistos: Set<string>) => (a.notificacion ? !a.leida && !vistos.has(a.id) : a.nivel !== "info" && !vistos.has(a.id));
 
 export function CampanaAvisos({ colapsado }: { colapsado: boolean }) {
   const { data } = useAvisos();
-  const vistos = useVistos();
+  const { data: yo } = useYo();
+  const acc = useAccesos();
+  const qc = useQueryClient();
+  const vistos = useVistos(yo?.id);
+  const variosModulos = acc.admin || acc.modulos.length > 1;
   const [abierto, setAbierto] = useState(false);
   const boton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: 240, top: 12 });
   const lista = useMemo(() => data?.avisos ?? [], [data]);
-  const nuevos = lista.filter((a) => a.nivel !== "info" && !vistos.has(a.id));
+  const nuevos = lista.filter((a) => esNuevo(a, vistos));
   const hayCritico = nuevos.some((a) => a.nivel === "critico");
 
   // Críticos nuevos: una notificación por sesión
@@ -85,7 +103,21 @@ export function CampanaAvisos({ colapsado }: { colapsado: boolean }) {
     };
   }, [abierto]);
 
-  const marcarTodos = () => guardarVistos([...new Set([...vistos, ...lista.map((a) => a.id)])]);
+  const refrescar = () => qc.invalidateQueries({ queryKey: ["avisos"] });
+  const marcarTodos = () => {
+    guardarVistos([...new Set([...vistos, ...lista.map((a) => a.id)])]);
+    if (lista.some((a) => a.notificacion && !a.leida))
+      api("/avisos/notificaciones/leidas", { method: "POST" }).then(refrescar, () => null);
+  };
+  const leer = (a: Aviso) => {
+    guardarVistos([...vistos, a.id]);
+    if (a.notificacion && !a.leida) api(`/avisos/notificaciones/${a.notificacion}/leida`, { method: "POST" }).then(refrescar, () => null);
+  };
+  const descartar = (a: Aviso) => {
+    if (!a.notificacion) return;
+    qc.setQueryData<Avisos>(["avisos"], (d) => (d ? { ...d, avisos: d.avisos.filter((x) => x.id !== a.id) } : d));
+    api(`/avisos/notificaciones/${a.notificacion}/descartar`, { method: "POST" }).then(refrescar, refrescar);
+  };
   const Icono = nuevos.length ? BellRing : Bell;
 
   return (
@@ -154,23 +186,43 @@ export function CampanaAvisos({ colapsado }: { colapsado: boolean }) {
                         <ul>
                           {grupo.map((a) => {
                             const I = E.icono;
-                            const visto = vistos.has(a.id);
+                            const visto = !esNuevo(a, vistos);
                             return (
-                              <li key={a.id} className={cn("flex gap-3 border-b border-border px-4 py-3 last:border-0", visto && "opacity-70")}>
+                              <li key={a.id} className={cn("group/aviso flex gap-3 border-b border-border px-4 py-3 last:border-0", visto && "opacity-70")}>
                                 <span className={cn("mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg", E.fondo)}>
                                   <I className={cn("size-4", E.color)} />
                                 </span>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-start gap-1.5">
-                                    <span className="text-[12.5px] font-medium leading-snug text-ink">{a.titulo}</span>
-                                    {!visto && nivel !== "info" && <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", nivel === "critico" ? "bg-critical" : "bg-warning")} />}
+                                    <span className="flex-1 text-[12.5px] font-medium leading-snug text-ink">{a.titulo}</span>
+                                    {!visto && (
+                                      <span
+                                        className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", nivel === "critico" ? "bg-critical" : nivel === "atencion" ? "bg-warning" : "bg-accent")}
+                                      />
+                                    )}
+                                    {a.notificacion && (
+                                      <button
+                                        onClick={() => descartar(a)}
+                                        className="-mr-1 -mt-0.5 rounded p-0.5 text-ink-3 opacity-0 transition-opacity hover:bg-surface-3 hover:text-ink focus-visible:opacity-100 group-hover/aviso:opacity-100"
+                                        aria-label="Descartar aviso"
+                                        title="Descartar"
+                                      >
+                                        <X className="size-3.5" />
+                                      </button>
+                                    )}
                                   </div>
                                   {a.texto && <p className="mt-0.5 text-[12px] leading-snug text-ink-3">{a.texto}</p>}
+                                  {(variosModulos || a.fecha) && (
+                                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-ink-3">
+                                      {variosModulos && a.modulo && <span className="rounded bg-surface-3 px-1.5 py-px font-medium text-ink-2">{MODULO_LABEL[a.modulo]}</span>}
+                                      {a.fecha && <span>{haceCuanto(a.fecha)}</span>}
+                                    </div>
+                                  )}
                                   {a.accion?.href && (
                                     <Link
                                       href={a.accion.href}
                                       onClick={() => {
-                                        guardarVistos([...vistos, a.id]);
+                                        leer(a);
                                         setAbierto(false);
                                       }}
                                       className="mt-1.5 inline-flex items-center gap-0.5 text-[12px] font-medium text-accent-strong hover:underline"
