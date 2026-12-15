@@ -21,7 +21,12 @@ router = APIRouter(prefix="/auditoria", tags=["auditoria"])
 
 MODULO_TABLA = {"productos": "stock", "movimientos": "stock", "almacenes": "stock", "lotes": "stock",
                 "ubicaciones": "stock", "ubicaciones_stock": "stock", "solicitudes_insumos": "insumos",
-                "insumos_routing": "insumos", "notificaciones": "insumos"}
+                "insumos_routing": "insumos", "notificaciones": "insumos",
+                "historial_costos": "stock", "historial_precios": "stock",
+                "solicitudes_insumos_items": "insumos",
+                # nombres de Vanguard en el historial copiado
+                "wms_ubicaciones": "stock", "wms_stock_ubicacion": "stock",
+                "org_categorias_insumos_routing": "insumos"}
 ACCIONES_SISTEMA = ("login", "login_fallido", "logout", "usuario_creado", "usuario_editado", "password_cambiada",
                     "accesos_editados")
 

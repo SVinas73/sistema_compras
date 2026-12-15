@@ -1,0 +1,38 @@
+name: Insumos - aviso diario de vencimientos
+
+# Todos los días a las 09:00 UTC (06:00 en Uruguay) le pide al sistema que
+# revise las solicitudes de insumos vencidas o por vencer y mande los avisos.
+# Necesita los secretos SC_APP_URL (dirección del sistema) y SC_CRON_SECRET
+# (el mismo valor que en Render). Si faltan, no hace nada.
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  avisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Revisar vencimientos
+        env:
+          SC_APP_URL: ${{ secrets.SC_APP_URL }}
+          SC_CRON_SECRET: ${{ secrets.SC_CRON_SECRET }}
+        run: |
+          if [ -z "$SC_APP_URL" ] || [ -z "$SC_CRON_SECRET" ]; then
+            echo "::notice::Faltan SC_APP_URL o SC_CRON_SECRET en los secretos del repositorio: no se revisa nada."
+            exit 0
+          fi
+          # Render (plan gratis) puede estar dormido: hasta 4 intentos.
+          for intento in 1 2 3 4; do
+            codigo=$(curl -sS -o respuesta.json -w "%{http_code}" --max-time 90 -X POST \
+              -H "Authorization: Bearer $SC_CRON_SECRET" "${SC_APP_URL%/}/api/cron/insumos-vencimientos" || echo 000)
+            if [ "$codigo" = "200" ]; then cat respuesta.json; echo; exit 0; fi
+            echo "Intento $intento: respuesta $codigo"
+            if [ "$codigo" = "401" ] || [ "$codigo" = "503" ]; then cat respuesta.json; echo; exit 1; fi
+            sleep $((intento * 20))
+          done
+          exit 1
