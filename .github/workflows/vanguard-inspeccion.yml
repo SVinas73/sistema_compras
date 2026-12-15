@@ -8,6 +8,7 @@ on:
     branches: [claude/epic-maxwell-548oeu]
     paths:
       - scripts/vanguard/inspeccionar.py
+      - scripts/vanguard/inspeccionar_destino.py
       - .github/workflows/vanguard-inspeccion.yml
 
 permissions:
@@ -27,3 +28,7 @@ jobs:
         env:
           VANGUARD_DB_URL: ${{ secrets.VANGUARD_DB_URL }}
         run: python scripts/vanguard/inspeccionar.py
+      - name: Inspeccionar destino (sistema_compras)
+        env:
+          SC_DATABASE_URL: ${{ secrets.SC_DATABASE_URL }}
+        run: python scripts/vanguard/inspeccionar_destino.py
